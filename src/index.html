@@ -338,6 +338,7 @@
             min="30"
             max="400"
             value="110"
+            step="any"
             class="w-20 accent-blue-500 cursor-pointer"
           />
           <span class="ml-1">V:</span>
@@ -345,10 +346,18 @@
             type="range"
             id="zoomYSlider"
             min="6"
-            max="24"
+            max="30"
             value="12"
+            step="any"
             class="w-16 accent-blue-500 cursor-pointer"
           />
+          <button
+            id="btnFitMidi"
+            class="ml-1 px-2.5 py-1 rounded-md bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/50 text-xs text-blue-300 transition"
+            title="Ajuster le zoom pour afficher toutes les notes MIDI"
+          >
+            Tout voir
+          </button>
         </div>
       </div>
     </div>

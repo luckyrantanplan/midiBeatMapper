@@ -1,8 +1,8 @@
 diagramme d'activité
 
 ```mermaid
-%%{init: {"flowchart": {"useMaxWidth": false}}}%%
-flowchart LR
+
+flowchart TB
     %% Couloir 1 : Utilisateur
     subgraph LaneUser["Utilisateur"]
         direction TB

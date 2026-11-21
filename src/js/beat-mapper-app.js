@@ -24,8 +24,8 @@ class BeatMapperApp {
     this.noteHeight = 12; // Zoom vertical
     this.scrollX = 0; // En secondes
     this.scrollY = 42; // Note MIDI la plus haute affichée (vers le bas = notes graves)
-    this.minPitch = 21; // A0
-    this.maxPitch = 108; // C8
+    this.minPitch = 0;
+    this.maxPitch = 127;
     this.topPitch = 88; // E6 en haut de la vue initiale
 
     // Interaction souris
@@ -170,6 +170,60 @@ class BeatMapperApp {
       Math.max(this.minPitch + 12, midPitch + Math.floor(visibleRows / 2)),
     );
     this.scrollX = 0;
+  }
+
+  fitMidiToView() {
+    const notes = this.midiData?.notes;
+    if (!notes || notes.length === 0) {
+      this.showToast("Aucune note MIDI à afficher.", "warning");
+      return;
+    }
+
+    let earliestStart = Infinity;
+    let latestEnd = -Infinity;
+    let lowestPitch = this.maxPitch;
+    let highestPitch = this.minPitch;
+
+    for (const note of notes) {
+      earliestStart = Math.min(earliestStart, note.startTime);
+      latestEnd = Math.max(latestEnd, note.endTime);
+      lowestPitch = Math.min(lowestPitch, note.pitch);
+      highestPitch = Math.max(highestPitch, note.pitch);
+    }
+
+    const dpr = window.devicePixelRatio || 1;
+    const width = this.canvas.width / dpr;
+    const height = this.canvas.height / dpr;
+    const availableWidth = Math.max(1, width - this.pianoWidth);
+    const availableHeight = Math.max(1, height - this.rulerHeight);
+    const timeSpan = Math.max(0.1, latestEnd - earliestStart);
+    const pitchRows = highestPitch - lowestPitch + 1;
+    const targetPixelsPerSecond = (availableWidth * 0.9) / timeSpan;
+    const targetNoteHeight = (availableHeight * 0.9) / pitchRows;
+    const zoomXSlider = document.getElementById("zoomXSlider");
+    const zoomYSlider = document.getElementById("zoomYSlider");
+
+    this.pixelsPerSecond = Math.min(400, targetPixelsPerSecond);
+    this.noteHeight = Math.min(30, targetNoteHeight);
+    zoomXSlider.min = Math.min(30, this.pixelsPerSecond * 0.5).toString();
+    zoomYSlider.min = Math.min(6, this.noteHeight * 0.5).toString();
+    zoomXSlider.value = this.pixelsPerSecond.toString();
+    zoomYSlider.value = this.noteHeight.toString();
+
+    const fittedTimeWidth = timeSpan * this.pixelsPerSecond;
+    this.scrollX =
+      earliestStart -
+      (availableWidth - fittedTimeWidth) / (2 * this.pixelsPerSecond);
+
+    const fittedPitchHeight = pitchRows * this.noteHeight;
+    const topPadding = (availableHeight - fittedPitchHeight) / 2;
+    this.topPitch = Math.min(
+      this.maxPitch,
+      Math.max(
+        this.minPitch,
+        highestPitch + Math.floor(topPadding / this.noteHeight),
+      ),
+    );
   }
 
   sortMarkers() {
@@ -499,6 +553,10 @@ class BeatMapperApp {
       this.showToast("Tous les marqueurs ont été supprimés.", "warning");
     });
 
+    document
+      .getElementById("btnFitMidi")
+      .addEventListener("click", () => this.fitMidiToView());
+
     // Sliders Zoom
     document.getElementById("zoomXSlider").addEventListener("input", (e) => {
       this.pixelsPerSecond = Number(e.target.value);
@@ -623,7 +681,7 @@ class BeatMapperApp {
         );
         const pitchDelta = Math.round(dy / this.noteHeight);
         this.topPitch = Math.max(
-          this.minPitch + 12,
+          this.minPitch,
           Math.min(this.maxPitch, this.panInitialTopPitch + pitchDelta),
         );
         return;
@@ -697,13 +755,12 @@ class BeatMapperApp {
           const timeAtMouse = this.xToTime(mouseX);
 
           const zoomFactor = e.deltaY < 0 ? 1.15 : 0.87;
+          const zoomXSlider = document.getElementById("zoomXSlider");
           this.pixelsPerSecond = Math.max(
-            30,
+            Number(zoomXSlider.min),
             Math.min(450, this.pixelsPerSecond * zoomFactor),
           );
-          document.getElementById("zoomXSlider").value = Math.round(
-            this.pixelsPerSecond,
-          );
+          zoomXSlider.value = this.pixelsPerSecond.toString();
 
           // Maintenir le point sous la souris immobile
           this.scrollX = Math.max(
@@ -721,7 +778,7 @@ class BeatMapperApp {
           // Défilement vertical des octaves
           const pitchStep = e.deltaY > 0 ? -2 : 2;
           this.topPitch = Math.max(
-            this.minPitch + 12,
+            this.minPitch,
             Math.min(this.maxPitch, this.topPitch + pitchStep),
           );
         }
