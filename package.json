@@ -1,0 +1,15 @@
+{
+  "name": "midibeatmapper",
+  "version": "1.0.0",
+  "description": "MIDI beat mapping studio",
+  "private": true,
+  "scripts": {
+    "start": "python3 -m http.server 4173 --directory src",
+    "check": "node --check src/js/tailwind.config.js && node --check src/js/midi-binary-engine.js && node --check src/js/web-audio-midi-player.js && node --check src/js/demo-rubato-midi.js && node --check src/js/beat-mapper-app.js",
+    "test": "npm run check",
+    "format": "prettier --write ."
+  },
+  "dependencies": {
+    "prettier": "^3.10.1"
+  }
+}

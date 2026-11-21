@@ -1,0 +1,27 @@
+        body {
+            background-color: #121316;
+            color: #e2e8f0;
+            user-select: none;
+            overflow: hidden;
+        }
+        /* Personnalisation fine des barres de défilement */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #121316;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #2e323b;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #475569;
+        }
+        .tool-btn-active {
+            box-shadow: 0 0 12px rgba(59, 130, 246, 0.35);
+        }
+        .tool-bar-active {
+            box-shadow: 0 0 12px rgba(245, 158, 11, 0.35);
+        }
