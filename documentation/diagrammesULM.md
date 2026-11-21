@@ -1,6 +1,7 @@
 diagramme d'activité
 
 ```mermaid
+%%{init: {"flowchart": {"useMaxWidth": false}}}%%
 flowchart LR
     %% Couloir 1 : Utilisateur
     subgraph LaneUser["Utilisateur"]
@@ -62,7 +63,6 @@ flowchart LR
     U_More -->|"Continuer l'édition"| U_EditChoice
     U_More -->|"Exporter"| U_ExportClick --> S_BuildSMF --> B_Download --> U_End
 ```
-
 
 diagramme composant
 
@@ -128,7 +128,6 @@ flowchart TB
 ```
 
 cas d'usage
-
 
 ```mermaid
 flowchart LR

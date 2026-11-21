@@ -1,185 +1,438 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="fr" class="dark">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>MIDI Beat Mapper Studio — Éditeur de Grille Temporelle</title>
     <script src="https://cdn.tailwindcss.com"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
     <script src="./js/tailwind.config.js"></script>
-    <link rel="stylesheet" href="./styles.css">
-</head>
-<body class="flex flex-col h-screen w-screen overflow-hidden font-sans text-sm">
-
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body
+    class="flex flex-col h-screen w-screen overflow-hidden font-sans text-sm"
+  >
     <!-- BARRE D'OUTILS SUPÉRIEURE (TRANSPORT & FICHIERS) -->
-    <header class="bg-daw-panel border-b border-daw-border px-3 py-2 flex flex-wrap items-center justify-between gap-2 z-20 shrink-0">
-        
-        <!-- Logo & Import / Export -->
-        <div class="flex items-center gap-2">
-            <div class="flex items-center gap-2 pr-3 border-r border-daw-border">
-                <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shadow-lg">
-                    <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3"/>
-                    </svg>
-                </div>
-                <div>
-                    <h1 class="font-bold text-slate-100 leading-tight tracking-tight">BeatMapper <span class="text-xs font-normal text-blue-400">MIDI</span></h1>
-                    <p id="fileNameDisplay" class="text-[11px] text-slate-400 truncate max-w-[160px]">Aucun fichier chargé</p>
-                </div>
-            </div>
-
-            <label class="cursor-pointer bg-daw-surface hover:bg-slate-700 text-slate-200 border border-daw-border px-3 py-1.5 rounded-lg font-medium transition flex items-center gap-1.5 text-xs">
-                <svg class="w-4 h-4 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
-                Importer MIDI
-                <input type="file" id="midiFileInput" accept=".mid,.midi" class="hidden">
-            </label>
-
-            <button id="btnLoadDemo" class="bg-daw-surface hover:bg-slate-700 text-slate-300 border border-daw-border px-2.5 py-1.5 rounded-lg text-xs transition flex items-center gap-1.5" title="Charger un morceau rubato de démonstration">
-                <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                Démo Rubato
-            </button>
+    <header
+      class="bg-daw-panel border-b border-daw-border px-3 py-2 flex flex-wrap items-center justify-between gap-2 z-20 shrink-0"
+    >
+      <!-- Logo & Import / Export -->
+      <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 pr-3 border-r border-daw-border">
+          <div
+            class="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shadow-lg"
+          >
+            <svg
+              class="w-5 h-5 text-white"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="2"
+                d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3"
+              />
+            </svg>
+          </div>
+          <div>
+            <h1 class="font-bold text-slate-100 leading-tight tracking-tight">
+              BeatMapper
+              <span class="text-xs font-normal text-blue-400">MIDI</span>
+            </h1>
+            <p
+              id="fileNameDisplay"
+              class="text-[11px] text-slate-400 truncate max-w-[160px]"
+            >
+              Aucun fichier chargé
+            </p>
+          </div>
         </div>
 
-        <!-- Contrôles de Transport & Métronome -->
-        <div class="flex items-center gap-1.5 bg-daw-bg px-2.5 py-1 rounded-xl border border-daw-border">
-            <button id="btnStop" class="p-1.5 rounded-lg hover:bg-daw-surface text-slate-300 transition" title="Stop et retour au début">
-                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
-            </button>
-            <button id="btnPlayPause" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold transition flex items-center gap-1.5 text-xs shadow">
-                <svg id="iconPlay" class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
-                <svg id="iconPause" class="w-4 h-4 hidden" fill="currentColor" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
-                <span id="labelPlayPause">Lecture</span>
-            </button>
+        <label
+          class="cursor-pointer bg-daw-surface hover:bg-slate-700 text-slate-200 border border-daw-border px-3 py-1.5 rounded-lg font-medium transition flex items-center gap-1.5 text-xs"
+        >
+          <svg
+            class="w-4 h-4 text-blue-400"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="2"
+              d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"
+            />
+          </svg>
+          Importer MIDI
+          <input
+            type="file"
+            id="midiFileInput"
+            accept=".mid,.midi"
+            class="hidden"
+          />
+        </label>
 
-            <!-- Affichage Temps / Mesure -->
-            <div class="px-3 py-1 bg-daw-panel rounded-lg border border-daw-border font-mono text-xs flex items-center gap-3 mx-1">
-                <div>
-                    <span class="text-slate-500 text-[10px] block leading-none">TEMPS</span>
-                    <span id="timeDisplay" class="text-slate-100 font-semibold">00:00.00</span>
-                </div>
-                <div class="h-5 w-[1px] bg-daw-border"></div>
-                <div>
-                    <span class="text-slate-500 text-[10px] block leading-none">MES.TEMPS</span>
-                    <span id="barBeatDisplay" class="text-amber-400 font-semibold">1.1</span>
-                </div>
-            </div>
+        <button
+          id="btnLoadDemo"
+          class="bg-daw-surface hover:bg-slate-700 text-slate-300 border border-daw-border px-2.5 py-1.5 rounded-lg text-xs transition flex items-center gap-1.5"
+          title="Charger un morceau rubato de démonstration"
+        >
+          <svg
+            class="w-3.5 h-3.5 text-emerald-400"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="2"
+              d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"
+            />
+            <path
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="2"
+              d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
+            />
+          </svg>
+          Démo Rubato
+        </button>
+      </div>
 
-            <!-- Métronome -->
-            <button id="btnMetronome" class="px-2.5 py-1.5 rounded-lg bg-blue-600/20 border border-blue-500/50 text-blue-300 hover:bg-blue-600/30 transition flex items-center gap-1.5 text-xs font-medium" title="Activer/Désactiver le métronome synchronisé sur vos marqueurs">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v18m0-18l-5 15h10L12 3zm0 9l4-4"/></svg>
-                Métronome
-            </button>
+      <!-- Contrôles de Transport & Métronome -->
+      <div
+        class="flex items-center gap-1.5 bg-daw-bg px-2.5 py-1 rounded-xl border border-daw-border"
+      >
+        <button
+          id="btnStop"
+          class="p-1.5 rounded-lg hover:bg-daw-surface text-slate-300 transition"
+          title="Stop et retour au début"
+        >
+          <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+            <rect x="6" y="6" width="12" height="12" rx="1.5" />
+          </svg>
+        </button>
+        <button
+          id="btnPlayPause"
+          class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold transition flex items-center gap-1.5 text-xs shadow"
+        >
+          <svg
+            id="iconPlay"
+            class="w-4 h-4"
+            fill="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path d="M8 5v14l11-7z" />
+          </svg>
+          <svg
+            id="iconPause"
+            class="w-4 h-4 hidden"
+            fill="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
+          </svg>
+          <span id="labelPlayPause">Lecture</span>
+        </button>
 
-            <!-- Tap Tempo en direct -->
-            <button id="btnTap" class="px-2.5 py-1.5 rounded-lg bg-amber-500/20 border border-amber-500/50 text-amber-300 hover:bg-amber-500/30 active:scale-95 transition flex items-center gap-1.5 text-xs font-medium" title="Pendant la lecture, cliquez ou appuyez sur [T] pour poser un temps, [M] pour une mesure">
-                <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
-                Tap Temps [T]
-            </button>
+        <!-- Affichage Temps / Mesure -->
+        <div
+          class="px-3 py-1 bg-daw-panel rounded-lg border border-daw-border font-mono text-xs flex items-center gap-3 mx-1"
+        >
+          <div>
+            <span class="text-slate-500 text-[10px] block leading-none"
+              >TEMPS</span
+            >
+            <span id="timeDisplay" class="text-slate-100 font-semibold"
+              >00:00.00</span
+            >
+          </div>
+          <div class="h-5 w-[1px] bg-daw-border"></div>
+          <div>
+            <span class="text-slate-500 text-[10px] block leading-none"
+              >MES.TEMPS</span
+            >
+            <span id="barBeatDisplay" class="text-amber-400 font-semibold"
+              >1.1</span
+            >
+          </div>
         </div>
 
-        <!-- Statistiques & Export -->
-        <div class="flex items-center gap-3">
-            <div class="hidden xl:flex items-center gap-3 text-xs bg-daw-surface px-3 py-1.5 rounded-lg border border-daw-border">
-                <div><span class="text-slate-400">Mesures :</span> <strong id="statBars" class="text-amber-400 font-mono">0</strong></div>
-                <div class="w-[1px] h-3.5 bg-daw-border"></div>
-                <div><span class="text-slate-400">Temps :</span> <strong id="statBeats" class="text-blue-400 font-mono">0</strong></div>
-                <div class="w-[1px] h-3.5 bg-daw-border"></div>
-                <div><span class="text-slate-400">Tempo moy. :</span> <strong id="statBpm" class="text-emerald-400 font-mono">-- BPM</strong></div>
-            </div>
+        <!-- Métronome -->
+        <button
+          id="btnMetronome"
+          class="px-2.5 py-1.5 rounded-lg bg-blue-600/20 border border-blue-500/50 text-blue-300 hover:bg-blue-600/30 transition flex items-center gap-1.5 text-xs font-medium"
+          title="Activer/Désactiver le métronome synchronisé sur vos marqueurs"
+        >
+          <svg
+            class="w-4 h-4"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="2"
+              d="M12 3v18m0-18l-5 15h10L12 3zm0 9l4-4"
+            />
+          </svg>
+          Métronome
+        </button>
 
-            <button id="btnExportMidi" class="bg-blue-600 hover:bg-blue-500 text-white px-3.5 py-1.5 rounded-lg font-semibold transition flex items-center gap-1.5 text-xs shadow-lg shadow-blue-600/20">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
-                Exporter MIDI
-            </button>
+        <!-- Tap Tempo en direct -->
+        <button
+          id="btnTap"
+          class="px-2.5 py-1.5 rounded-lg bg-amber-500/20 border border-amber-500/50 text-amber-300 hover:bg-amber-500/30 active:scale-95 transition flex items-center gap-1.5 text-xs font-medium"
+          title="Pendant la lecture, cliquez ou appuyez sur [T] pour poser un temps, [M] pour une mesure"
+        >
+          <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+          Tap Temps [T]
+        </button>
+      </div>
+
+      <!-- Statistiques & Export -->
+      <div class="flex items-center gap-3">
+        <div
+          class="hidden xl:flex items-center gap-3 text-xs bg-daw-surface px-3 py-1.5 rounded-lg border border-daw-border"
+        >
+          <div>
+            <span class="text-slate-400">Mesures :</span>
+            <strong id="statBars" class="text-amber-400 font-mono">0</strong>
+          </div>
+          <div class="w-[1px] h-3.5 bg-daw-border"></div>
+          <div>
+            <span class="text-slate-400">Temps :</span>
+            <strong id="statBeats" class="text-blue-400 font-mono">0</strong>
+          </div>
+          <div class="w-[1px] h-3.5 bg-daw-border"></div>
+          <div>
+            <span class="text-slate-400">Tempo moy. :</span>
+            <strong id="statBpm" class="text-emerald-400 font-mono"
+              >-- BPM</strong
+            >
+          </div>
         </div>
+
+        <button
+          id="btnExportMidi"
+          class="bg-blue-600 hover:bg-blue-500 text-white px-3.5 py-1.5 rounded-lg font-semibold transition flex items-center gap-1.5 text-xs shadow-lg shadow-blue-600/20"
+        >
+          <svg
+            class="w-4 h-4"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="2"
+              d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
+            />
+          </svg>
+          Exporter MIDI
+        </button>
+      </div>
     </header>
 
     <!-- BARRE D'OUTILS SECONDAIRE (OUTILS D'ÉDITION DE GRILLE & ZOOM) -->
-    <div class="bg-daw-surface border-b border-daw-border px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 z-10 shrink-0">
-        
-        <!-- Sélection des outils -->
-        <div class="flex items-center gap-1.5">
-            <span class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold mr-1">Outil :</span>
-            
-            <button id="toolSelect" data-tool="select" class="tool-btn px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 border border-transparent text-slate-300 hover:bg-daw-panel transition">
-                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122"/></svg>
-                Sélection / Déplacer
-            </button>
+    <div
+      class="bg-daw-surface border-b border-daw-border px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 z-10 shrink-0"
+    >
+      <!-- Sélection des outils -->
+      <div class="flex items-center gap-1.5">
+        <span
+          class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold mr-1"
+          >Outil :</span
+        >
 
-            <button id="toolBeat" data-tool="beat" class="tool-btn px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 border border-blue-500 bg-blue-600/20 text-blue-300 tool-btn-active transition">
-                <span class="w-0.5 h-3.5 bg-blue-400 inline-block"></span>
-                Marquer un Temps (Beat)
-            </button>
+        <button
+          id="toolSelect"
+          data-tool="select"
+          class="tool-btn px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 border border-transparent text-slate-300 hover:bg-daw-panel transition"
+        >
+          <svg
+            class="w-3.5 h-3.5"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="2"
+              d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122"
+            />
+          </svg>
+          Sélection / Déplacer
+        </button>
 
-            <button id="toolBar" data-tool="bar" class="tool-btn px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 border border-transparent text-slate-300 hover:bg-daw-panel transition">
-                <span class="w-1 h-3.5 bg-amber-400 inline-block"></span>
-                Début de Mesure (Downbeat)
-            </button>
+        <button
+          id="toolBeat"
+          data-tool="beat"
+          class="tool-btn px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 border border-blue-500 bg-blue-600/20 text-blue-300 tool-btn-active transition"
+        >
+          <span class="w-0.5 h-3.5 bg-blue-400 inline-block"></span>
+          Marquer un Temps (Beat)
+        </button>
 
-            <div class="h-4 w-[1px] bg-daw-border mx-1"></div>
+        <button
+          id="toolBar"
+          data-tool="bar"
+          class="tool-btn px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 border border-transparent text-slate-300 hover:bg-daw-panel transition"
+        >
+          <span class="w-1 h-3.5 bg-amber-400 inline-block"></span>
+          Début de Mesure (Downbeat)
+        </button>
 
-            <!-- Options Magnétisme & Actions sur la grille -->
-            <label class="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer px-2 py-1 rounded hover:bg-daw-panel" title="Attire automatiquement le marqueur sur le début de la note MIDI la plus proche">
-                <input type="checkbox" id="chkSnapNotes" checked class="rounded bg-daw-bg border-daw-border text-blue-500 focus:ring-0">
-                <span>Aimant sur notes</span>
-            </label>
+        <div class="h-4 w-[1px] bg-daw-border mx-1"></div>
+
+        <!-- Options Magnétisme & Actions sur la grille -->
+        <label
+          class="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer px-2 py-1 rounded hover:bg-daw-panel"
+          title="Attire automatiquement le marqueur sur le début de la note MIDI la plus proche"
+        >
+          <input
+            type="checkbox"
+            id="chkSnapNotes"
+            checked
+            class="rounded bg-daw-bg border-daw-border text-blue-500 focus:ring-0"
+          />
+          <span>Aimant sur notes</span>
+        </label>
+      </div>
+
+      <!-- Actions rapides sur les marqueurs & Zoom -->
+      <div class="flex items-center gap-2">
+        <button
+          id="btnAutoFromMidi"
+          class="px-2.5 py-1 rounded-md bg-daw-panel hover:bg-slate-700 border border-daw-border text-xs text-slate-300 transition"
+          title="Reconstruire la grille depuis la piste de tempo d'origine du fichier MIDI"
+        >
+          Grille d'origine
+        </button>
+        <button
+          id="btnClearMarkers"
+          class="px-2.5 py-1 rounded-md bg-rose-950/50 hover:bg-rose-900/60 border border-rose-800/50 text-xs text-rose-300 transition"
+          title="Supprimer tous les marqueurs pour repartir de zéro"
+        >
+          Tout effacer
+        </button>
+
+        <div class="h-4 w-[1px] bg-daw-border mx-1"></div>
+
+        <!-- Contrôles de Zoom -->
+        <div class="flex items-center gap-1.5 text-xs text-slate-400">
+          <span>Zoom H:</span>
+          <input
+            type="range"
+            id="zoomXSlider"
+            min="30"
+            max="400"
+            value="110"
+            class="w-20 accent-blue-500 cursor-pointer"
+          />
+          <span class="ml-1">V:</span>
+          <input
+            type="range"
+            id="zoomYSlider"
+            min="6"
+            max="24"
+            value="12"
+            class="w-16 accent-blue-500 cursor-pointer"
+          />
         </div>
-
-        <!-- Actions rapides sur les marqueurs & Zoom -->
-        <div class="flex items-center gap-2">
-            <button id="btnAutoFromMidi" class="px-2.5 py-1 rounded-md bg-daw-panel hover:bg-slate-700 border border-daw-border text-xs text-slate-300 transition" title="Reconstruire la grille depuis la piste de tempo d'origine du fichier MIDI">
-                Grille d'origine
-            </button>
-            <button id="btnClearMarkers" class="px-2.5 py-1 rounded-md bg-rose-950/50 hover:bg-rose-900/60 border border-rose-800/50 text-xs text-rose-300 transition" title="Supprimer tous les marqueurs pour repartir de zéro">
-                Tout effacer
-            </button>
-
-            <div class="h-4 w-[1px] bg-daw-border mx-1"></div>
-
-            <!-- Contrôles de Zoom -->
-            <div class="flex items-center gap-1.5 text-xs text-slate-400">
-                <span>Zoom H:</span>
-                <input type="range" id="zoomXSlider" min="30" max="400" value="110" class="w-20 accent-blue-500 cursor-pointer">
-                <span class="ml-1">V:</span>
-                <input type="range" id="zoomYSlider" min="6" max="24" value="12" class="w-16 accent-blue-500 cursor-pointer">
-            </div>
-        </div>
+      </div>
     </div>
 
     <!-- ZONE PRINCIPALE : PIANO ROLL INTERACTIF -->
-    <main id="workspaceContainer" class="relative flex-1 flex overflow-hidden bg-daw-bg">
-        
-        <!-- Canvas principal (Clavier + Timeline + Grille + Notes) -->
-        <canvas id="pianoRollCanvas" class="block w-full h-full cursor-crosshair"></canvas>
+    <main
+      id="workspaceContainer"
+      class="relative flex-1 flex overflow-hidden bg-daw-bg"
+    >
+      <!-- Canvas principal (Clavier + Timeline + Grille + Notes) -->
+      <canvas
+        id="pianoRollCanvas"
+        class="block w-full h-full cursor-crosshair"
+      ></canvas>
 
-        <!-- Zone de Drop (Overlay au survol d'un fichier) -->
-        <div id="dropOverlay" class="hidden absolute inset-0 bg-blue-950/80 backdrop-blur-sm border-2 border-dashed border-blue-400 z-40 flex flex-col items-center justify-center pointer-events-none">
-            <svg class="w-16 h-16 text-blue-400 mb-3 animate-bounce" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
-            <p class="text-xl font-bold text-white">Déposez votre fichier MIDI ici</p>
-            <p class="text-sm text-blue-200 mt-1">Formats supportés : .mid, .midi (SMF 0 et 1)</p>
-        </div>
+      <!-- Zone de Drop (Overlay au survol d'un fichier) -->
+      <div
+        id="dropOverlay"
+        class="hidden absolute inset-0 bg-blue-950/80 backdrop-blur-sm border-2 border-dashed border-blue-400 z-40 flex flex-col items-center justify-center pointer-events-none"
+      >
+        <svg
+          class="w-16 h-16 text-blue-400 mb-3 animate-bounce"
+          fill="none"
+          stroke="currentColor"
+          viewBox="0 0 24 24"
+        >
+          <path
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            stroke-width="2"
+            d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
+          />
+        </svg>
+        <p class="text-xl font-bold text-white">
+          Déposez votre fichier MIDI ici
+        </p>
+        <p class="text-sm text-blue-200 mt-1">
+          Formats supportés : .mid, .midi (SMF 0 et 1)
+        </p>
+      </div>
 
-        <!-- Infobulle flottante lors de l'édition -->
-        <div id="cursorTooltip" class="hidden pointer-events-none absolute z-30 bg-slate-900/95 border border-slate-700 text-slate-100 px-2.5 py-1 rounded-md text-xs font-mono shadow-xl">
-            0.000s
-        </div>
+      <!-- Infobulle flottante lors de l'édition -->
+      <div
+        id="cursorTooltip"
+        class="hidden pointer-events-none absolute z-30 bg-slate-900/95 border border-slate-700 text-slate-100 px-2.5 py-1 rounded-md text-xs font-mono shadow-xl"
+      >
+        0.000s
+      </div>
 
-        <!-- Bannière d'aide contextuelle discrète en bas -->
-        <div class="absolute bottom-3 right-4 bg-daw-panel/90 backdrop-blur border border-daw-border px-3 py-1.5 rounded-lg text-[11px] text-slate-400 flex items-center gap-3 pointer-events-none shadow-lg">
-            <span><strong class="text-slate-200">Clic gauche :</strong> Placer / Déplacer</span>
-            <span><strong class="text-slate-200">Clic droit ou Suppr :</strong> Effacer marqueur</span>
-            <span><strong class="text-slate-200">Molette / Shift+Molette :</strong> Défiler / Zoomer</span>
-            <span><strong class="text-slate-200">Espace :</strong> Lecture/Pause</span>
-            <span><strong class="text-slate-200">[T] / [M] :</strong> Tap Temps / Mesure</span>
-        </div>
+      <!-- Bannière d'aide contextuelle discrète en bas -->
+      <div
+        class="absolute bottom-3 right-4 bg-daw-panel/90 backdrop-blur border border-daw-border px-3 py-1.5 rounded-lg text-[11px] text-slate-400 flex items-center gap-3 pointer-events-none shadow-lg"
+      >
+        <span
+          ><strong class="text-slate-200">Clic gauche :</strong> Placer /
+          Déplacer</span
+        >
+        <span
+          ><strong class="text-slate-200">Clic droit ou Suppr :</strong> Effacer
+          marqueur</span
+        >
+        <span
+          ><strong class="text-slate-200">Molette / Shift+Molette :</strong>
+          Défiler / Zoomer</span
+        >
+        <span
+          ><strong class="text-slate-200">Espace :</strong> Lecture/Pause</span
+        >
+        <span
+          ><strong class="text-slate-200">[T] / [M] :</strong> Tap Temps /
+          Mesure</span
+        >
+      </div>
     </main>
 
     <!-- SYSTÈME DE NOTIFICATION TOAST -->
-    <div id="toastContainer" class="fixed bottom-12 left-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+    <div
+      id="toastContainer"
+      class="fixed bottom-12 left-4 z-50 flex flex-col gap-2 pointer-events-none"
+    ></div>
 
     <script src="./js/midi-binary-engine.js"></script>
     <script src="./js/web-audio-midi-player.js"></script>
     <script src="./js/demo-rubato-midi.js"></script>
     <script src="./js/beat-mapper-app.js"></script>
-</body>
+  </body>
 </html>
