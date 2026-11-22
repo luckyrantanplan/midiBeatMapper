@@ -1,30 +1,46 @@
-const assert = require("node:assert/strict");
-const test = require("node:test");
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  BeatMapperApp,
+  selectMarkerIdsInTimeRange,
+} from "../src/ts/beat-mapper-app.ts";
+import type { BeatMarker } from "../src/ts/types.ts";
 
-const appModule = import("./beat-mapper-app.ts");
+type TestMarker = Pick<BeatMarker, "id" | "time"> &
+  Partial<Pick<BeatMarker, "type">>;
 
-async function createApp(markers, selectedIds = []) {
-  const { BeatMapperApp } = await appModule;
-  const app = Object.create(BeatMapperApp.prototype);
-  Object.assign(app, {
-    markers: markers.map((marker) => ({ ...marker })),
-    selectedMarkerIds: new Set(selectedIds),
-    selectedMarkerId: null,
-    draggingMarkerId: null,
-    markerDragState: null,
-    pixelsPerSecond: 100,
-    snapTimeToNearestNote: (time) => time,
-    updateStats() {},
-    sortMarkers() {
-      this.markers.sort((a, b) => a.time - b.time);
+function createApp(
+  markers: TestMarker[],
+  selectedIds: BeatMarker["id"][] = [],
+): BeatMapperApp {
+  const typedMarkers: BeatMarker[] = markers.map((marker) => ({
+    id: marker.id,
+    time: marker.time,
+    type: marker.type ?? "beat",
+  }));
+  return Object.assign(
+    Object.create(BeatMapperApp.prototype) as BeatMapperApp,
+    {
+      markers: typedMarkers,
+      selectedMarkerIds: new Set(selectedIds),
+      selectedMarkerId: null,
+      draggingMarkerId: null,
+      markerDragState: null,
+      pixelsPerSecond: 100,
+      snapTimeToNearestNote: (time: number) => time,
+      statsUpdateCount: 0,
+      updateStats() {
+        this.statsUpdateCount += 1;
+      },
+      sortMarkers() {
+        this.markers.sort((a, b) => a.time - b.time);
+      },
     },
-  });
-  return app;
+  );
 }
 
-test("range selection includes both endpoints and beat and bar markers", async () => {
-  const { selectMarkerIdsInTimeRange } = await appModule;
-  const markers = [
+void test("range selection includes both endpoints and beat and bar markers", () => {
+  const markers: BeatMarker[] = [
     { id: "before", time: 0.9, type: "bar" },
     { id: "start", time: 1, type: "bar" },
     { id: "middle", time: 1.5, type: "beat" },
@@ -38,8 +54,8 @@ test("range selection includes both endpoints and beat and bar markers", async (
   );
 });
 
-test("moving one marker ripples later markers while preserving their intervals", async () => {
-  const app = await createApp([
+void test("moving one marker ripples later markers while preserving their intervals", () => {
+  const app = createApp([
     { id: "first", time: 0 },
     { id: "selected", time: 1 },
     { id: "later-1", time: 2.25 },
@@ -60,8 +76,8 @@ test("moving one marker ripples later markers while preserving their intervals",
   );
 });
 
-test("ripple movement is clamped at the previous marker or at time zero", async () => {
-  const app = await createApp([
+void test("ripple movement is clamped at the previous marker or at time zero", () => {
+  const app = createApp([
     { id: "previous", time: 0.5 },
     { id: "selected", time: 1.2 },
     { id: "later", time: 2 },
@@ -73,7 +89,7 @@ test("ripple movement is clamped at the previous marker or at time zero", async 
     [0.5, 0.5, 1.3],
   );
 
-  const firstMarkerApp = await createApp([
+  const firstMarkerApp = createApp([
     { id: "selected", time: 0.5 },
     { id: "later", time: 1.2 },
   ]);
@@ -85,8 +101,8 @@ test("ripple movement is clamped at the previous marker or at time zero", async 
   );
 });
 
-test("moving a selected group ripples the whole suffix by one common delta", async () => {
-  const app = await createApp(
+void test("moving a selected group ripples the whole suffix by one common delta", () => {
+  const app = createApp(
     [
       { id: "previous", time: 0 },
       { id: "selected-1", time: 1 },
@@ -105,8 +121,8 @@ test("moving a selected group ripples the whole suffix by one common delta", asy
   );
 });
 
-test("note snapping determines one common ripple delta", async () => {
-  const app = await createApp([
+void test("note snapping determines one common ripple delta", () => {
+  const app = createApp([
     { id: "previous", time: 0 },
     { id: "anchor", time: 1 },
     { id: "later", time: 2 },
@@ -121,8 +137,8 @@ test("note snapping determines one common ripple delta", async () => {
   );
 });
 
-test("dragging preserves the mouse offset from the marker", async () => {
-  const app = await createApp([{ id: "anchor", time: 4 }], ["anchor"]);
+void test("dragging preserves the mouse offset from the marker", () => {
+  const app = createApp([{ id: "anchor", time: 4 }], ["anchor"]);
   app.beginMarkerDrag("anchor", true, 200);
 
   assert.equal(app.markerDragTargetTime(200), 4);
@@ -130,8 +146,8 @@ test("dragging preserves the mouse offset from the marker", async () => {
   assert.equal(app.markerDragTargetTime(100), 3);
 });
 
-test("beat/bar marker drags outside Selection mode remain individual", async () => {
-  const app = await createApp([
+void test("beat/bar marker drags outside Selection mode remain individual", () => {
+  const app = createApp([
     { id: "first", time: 0 },
     { id: "selected", time: 1 },
     { id: "later", time: 2 },
