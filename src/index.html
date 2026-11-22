@@ -4,12 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>MIDI Beat Mapper Studio — Éditeur de Grille Temporelle</title>
-    <script src="https://cdn.tailwindcss.com"></script>
     <link
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
-    <script src="./js/tailwind.config.js"></script>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body
@@ -439,9 +437,6 @@
       class="fixed bottom-12 left-4 z-50 flex flex-col gap-2 pointer-events-none"
     ></div>
 
-    <script src="./js/midi-binary-engine.js"></script>
-    <script src="./js/web-audio-midi-player.js"></script>
-    <script src="./js/demo-rubato-midi.js"></script>
-    <script src="./js/beat-mapper-app.js"></script>
+    <script type="module" src="./js/beat-mapper-app.ts"></script>
   </body>
 </html>

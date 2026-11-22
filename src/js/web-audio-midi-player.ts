@@ -1,40 +1,50 @@
-class WebAudioMidiPlayer {
-  constructor() {
-    this.ctx = null;
-    this.isPlaying = false;
-    this.metronomeEnabled = true;
-    this.playbackPosition = 0; // En secondes dans le morceau
-    this.lastFrameTime = 0;
-    this.scheduledNotes = new Set();
-    this.lastTriggeredMarkerIdx = -1;
-  }
+export class WebAudioMidiPlayer {
+  ctx: AudioContext | null = null;
+  isPlaying = false;
+  metronomeEnabled = true;
+  playbackPosition = 0;
+  lastFrameTime = 0;
+  scheduledNotes = new Set<number>();
+  lastTriggeredMarkerIdx = -1;
 
-  ensureContext() {
+  ensureContext(): AudioContext {
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      this.ctx = new AudioCtx();
+      const AudioCtx: unknown =
+        window.webkitAudioContext ?? Reflect.get(window, "AudioContext");
+      if (typeof AudioCtx !== "function") {
+        throw new Error("Web Audio is not supported by this browser.");
+      }
+      this.ctx = new (AudioCtx as typeof AudioContext)();
     }
     if (this.ctx.state === "suspended") {
-      this.ctx.resume();
+      void this.ctx.resume().catch((error: unknown) => {
+        console.error("Could not resume the audio context.", error);
+      });
     }
+    return this.ctx;
   }
 
-  midiPitchToFreq(pitch) {
+  midiPitchToFreq(pitch: number): number {
     return 440 * Math.pow(2, (pitch - 69) / 12);
   }
 
   /**
    * Joue une note synthétique douce (piano électrique / triangle + harmonique)
    */
-  playNote(pitch, velocity, duration, delaySec = 0) {
-    this.ensureContext();
-    const now = this.ctx.currentTime + Math.max(0, delaySec);
+  playNote(
+    pitch: number,
+    velocity: number,
+    duration: number,
+    delaySec = 0,
+  ): void {
+    const ctx = this.ensureContext();
+    const now = ctx.currentTime + Math.max(0, delaySec);
     const dur = Math.min(3.0, Math.max(0.06, duration));
     const gainVal = (velocity / 127) * 0.16;
 
-    const osc = this.ctx.createOscillator();
-    const osc2 = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
+    const osc = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    const gain = ctx.createGain();
 
     osc.type = "triangle";
     osc2.type = "sine";
@@ -42,7 +52,7 @@ class WebAudioMidiPlayer {
     osc.frequency.setValueAtTime(freq, now);
     osc2.frequency.setValueAtTime(freq * 2, now);
 
-    const subGain = this.ctx.createGain();
+    const subGain = ctx.createGain();
     subGain.gain.setValueAtTime(0.25, now);
 
     // Enveloppe ADSR propre
@@ -57,7 +67,7 @@ class WebAudioMidiPlayer {
     osc.connect(gain);
     osc2.connect(subGain);
     subGain.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(ctx.destination);
 
     osc.start(now);
     osc2.start(now);
@@ -68,13 +78,13 @@ class WebAudioMidiPlayer {
   /**
    * Joue un clic de métronome (aigu pour début de mesure, médium pour un temps)
    */
-  playMetronomeClick(isBarStart) {
+  playMetronomeClick(isBarStart: boolean): void {
     if (!this.metronomeEnabled) return;
-    this.ensureContext();
-    const now = this.ctx.currentTime;
+    const ctx = this.ensureContext();
+    const now = ctx.currentTime;
 
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
 
     osc.type = "sine";
     osc.frequency.setValueAtTime(isBarStart ? 1320 : 880, now);
@@ -87,13 +97,13 @@ class WebAudioMidiPlayer {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(ctx.destination);
 
     osc.start(now);
     osc.stop(now + 0.06);
   }
 
-  resetSchedule() {
+  resetSchedule(): void {
     this.scheduledNotes.clear();
     this.lastTriggeredMarkerIdx = -1;
   }

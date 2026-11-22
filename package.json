@@ -3,13 +3,28 @@
   "version": "1.0.0",
   "description": "MIDI beat mapping studio",
   "private": true,
+  "type": "module",
   "scripts": {
-    "start": "python3 -m http.server 4173 --directory src",
-    "check": "node --check src/js/tailwind.config.js && node --check src/js/midi-binary-engine.js && node --check src/js/web-audio-midi-player.js && node --check src/js/demo-rubato-midi.js && node --check src/js/beat-mapper-app.js",
-    "test": "npm run check",
+    "start": "vite --port 4173",
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint \"src/js/**/*.ts\"",
+    "check": "npm run typecheck && npm run lint && node --check tailwind.config.cjs && node --check postcss.config.cjs",
+    "test": "npm run check && node --test src/js/beat-mapper-app.test.cjs",
     "format": "prettier --write ."
   },
   "dependencies": {
     "prettier": "^3.10.1"
+  },
+  "devDependencies": {
+    "autoprefixer": "^10.7.0",
+    "eslint": "^10.15.0",
+    "postcss": "^8.5.33",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.73.0",
+    "vite": "^8.3.8",
+    "vite-plugin-singlefile": "^2.3.4"
   }
 }

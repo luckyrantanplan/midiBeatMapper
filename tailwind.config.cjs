@@ -1,4 +1,5 @@
-tailwind.config = {
+module.exports = {
+  content: ["./src/index.html", "./src/js/**/*.ts"],
   darkMode: "class",
   theme: {
     extend: {

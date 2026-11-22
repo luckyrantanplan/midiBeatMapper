@@ -1,5 +1,47 @@
-class MidiBinaryEngine {
-  static readVarLen(view, offsetObj) {
+import type {
+  MidiData,
+  MidiGridMarker,
+  MidiNonNoteEvent,
+  MidiNote,
+} from "./types.ts";
+
+interface MidiOffset {
+  pos: number;
+}
+
+interface ActiveNote {
+  startTime: number;
+  velocity: number;
+  channel: number;
+  pitch: number;
+  track: number;
+}
+
+type RawTrackEvent =
+  | {
+      tick: number;
+      type: "meta";
+      metaType: number;
+      data: number[];
+    }
+  | {
+      tick: number;
+      type: "midi";
+      status: number;
+      eventType: number;
+      channel: number;
+      param1: number;
+      param2: number | null;
+    };
+
+interface EncodedMidiEvent {
+  tick: number;
+  priority?: number;
+  bytes: number[];
+}
+
+export const MidiBinaryEngine = {
+  readVarLen(view: DataView, offsetObj: MidiOffset): number {
     let value = 0;
     let byte;
     do {
@@ -8,22 +50,22 @@ class MidiBinaryEngine {
       value = (value << 7) | (byte & 0x7f);
     } while (byte & 0x80);
     return value;
-  }
+  },
 
-  static writeVarLen(value) {
+  writeVarLen(value: number): number[] {
     let v = Math.max(0, Math.round(value));
     const bytes = [v & 0x7f];
     while ((v >>= 7) > 0) {
       bytes.unshift((v & 0x7f) | 0x80);
     }
     return bytes;
-  }
+  },
 
   /**
    * Parse un ArrayBuffer MIDI et extrait toutes les notes avec leur temps
    * exact en secondes, ainsi que les événements de tempo et mesures d'origine.
    */
-  static parse(arrayBuffer) {
+  parse(arrayBuffer: ArrayBuffer): MidiData {
     const view = new DataView(arrayBuffer);
     const offset = { pos: 0 };
 
@@ -38,7 +80,6 @@ class MidiBinaryEngine {
       throw new Error("En-tête MIDI invalide (MThd manquant).");
     }
     const headerLen = view.getUint32(4);
-    const format = view.getUint16(8);
     const numTracks = view.getUint16(10);
     const timeDivision = view.getUint16(12);
     offset.pos = 8 + headerLen;
@@ -50,9 +91,13 @@ class MidiBinaryEngine {
     }
     const ppq = timeDivision;
 
-    const rawTracks = [];
-    const tempoEvents = []; // { tick, microsecondsPerBeat }
-    const timeSigEvents = []; // { tick, numerator, denominator }
+    const rawTracks: RawTrackEvent[][] = [];
+    const tempoEvents: { tick: number; uspb: number }[] = [];
+    const timeSigEvents: {
+      tick: number;
+      numerator: number;
+      denominator: number;
+    }[] = [];
 
     // Lecture de toutes les pistes "MTrk"
     for (let t = 0; t < numTracks; t++) {
@@ -74,7 +119,7 @@ class MidiBinaryEngine {
 
       let currentTick = 0;
       let runningStatus = 0;
-      const trackEvents = [];
+      const trackEvents: RawTrackEvent[] = [];
 
       while (offset.pos < trackEnd) {
         const delta = this.readVarLen(view, offset);
@@ -154,6 +199,7 @@ class MidiBinaryEngine {
     if (tempoEvents.length === 0 || tempoEvents[0].tick > 0) {
       tempoEvents.unshift({ tick: 0, uspb: 500000 }); // 120 BPM par défaut
     }
+    const firstTempo = tempoEvents[0];
 
     timeSigEvents.sort((a, b) => a.tick - b.tick);
     if (timeSigEvents.length === 0 || timeSigEvents[0].tick > 0) {
@@ -161,13 +207,12 @@ class MidiBinaryEngine {
     }
 
     // Fonction interne de conversion Tick -> Secondes
-    const tickToSeconds = (targetTick) => {
+    const tickToSeconds = (targetTick: number): number => {
       let seconds = 0;
       let lastTick = 0;
-      let currentUspb = tempoEvents[0].uspb;
+      let currentUspb = firstTempo.uspb;
 
-      for (let i = 0; i < tempoEvents.length; i++) {
-        const ev = tempoEvents[i];
+      for (const ev of tempoEvents) {
         if (ev.tick >= targetTick) break;
         seconds += ((ev.tick - lastTick) / ppq) * (currentUspb / 1000000);
         lastTick = ev.tick;
@@ -178,47 +223,53 @@ class MidiBinaryEngine {
     };
 
     // Extraction des notes (appariement NoteOn / NoteOff) et conservation des autres événements en secondes
-    const notes = [];
-    const nonNoteEvents = []; // CC, ProgramChange, PitchBend avec timestamp en secondes
+    const notes: MidiNote[] = [];
+    const nonNoteEvents: MidiNonNoteEvent[] = [];
     let maxTime = 0;
 
     rawTracks.forEach((track, trackIdx) => {
-      const activeNotes = new Map(); // key: "ch_pitch" -> array of { startTick, startTime, velocity }
+      const activeNotes = new Map<string, ActiveNote[]>();
 
       track.forEach((ev) => {
         const timeSec = tickToSeconds(ev.tick);
         if (timeSec > maxTime) maxTime = timeSec;
 
         if (ev.type === "midi") {
-          const isNoteOn = ev.eventType === 0x90 && ev.param2 > 0;
+          const velocity = ev.param2;
           const isNoteOff =
             ev.eventType === 0x80 || (ev.eventType === 0x90 && ev.param2 === 0);
 
-          if (isNoteOn) {
-            const key = `${ev.channel}_${ev.param1}`;
-            if (!activeNotes.has(key)) activeNotes.set(key, []);
-            activeNotes.get(key).push({
+          if (ev.eventType === 0x90 && velocity !== null && velocity > 0) {
+            const key = `${ev.channel.toString()}_${ev.param1.toString()}`;
+            let notesAtKey = activeNotes.get(key);
+            if (!notesAtKey) {
+              notesAtKey = [];
+              activeNotes.set(key, notesAtKey);
+            }
+            notesAtKey.push({
               startTime: timeSec,
-              velocity: ev.param2,
+              velocity,
               channel: ev.channel,
               pitch: ev.param1,
               track: trackIdx,
             });
           } else if (isNoteOff) {
-            const key = `${ev.channel}_${ev.param1}`;
+            const key = `${ev.channel.toString()}_${ev.param1.toString()}`;
             const stack = activeNotes.get(key);
             if (stack && stack.length > 0) {
               const noteStart = stack.shift();
-              const duration = Math.max(0.02, timeSec - noteStart.startTime);
-              notes.push({
-                pitch: noteStart.pitch,
-                velocity: noteStart.velocity,
-                channel: noteStart.channel,
-                track: noteStart.track,
-                startTime: noteStart.startTime,
-                endTime: noteStart.startTime + duration,
-                duration: duration,
-              });
+              if (noteStart) {
+                const duration = Math.max(0.02, timeSec - noteStart.startTime);
+                notes.push({
+                  pitch: noteStart.pitch,
+                  velocity: noteStart.velocity,
+                  channel: noteStart.channel,
+                  track: noteStart.track,
+                  startTime: noteStart.startTime,
+                  endTime: noteStart.startTime + duration,
+                  duration,
+                });
+              }
             }
           } else {
             // Autres messages MIDI (sustain pedal CC64, pitch bend, etc.)
@@ -264,7 +315,7 @@ class MidiBinaryEngine {
         tick: ts.tick,
       })),
     };
-  }
+  },
 
   /**
    * Génère un fichier MIDI SMF Format 1 à partir des notes (en secondes) et
@@ -273,7 +324,7 @@ class MidiBinaryEngine {
    * de 1 noire (480 ticks), garantissant que les notes gardent leur timing
    * réel à la milliseconde près tout en tombant pile sur la grille du DAW !
    */
-  static exportRemappedMidi(midiData, markers) {
+  exportRemappedMidi(midiData: MidiData, markers: MidiGridMarker[]): Blob {
     const PPQ = 480;
     // Trier les marqueurs chronologiquement
     const sortedMarkers = [...markers].sort((a, b) => a.time - b.time);
@@ -309,9 +360,7 @@ class MidiBinaryEngine {
 
     // Construction de la Tempo Map et des Time Signatures
     // Chaque marqueur correspond exactement à 1 noire (PPQ ticks) dans le fichier exporté.
-    const tempoTrackEvents = [];
-    let currentBarStartIdx = 0;
-
+    const tempoTrackEvents: EncodedMidiEvent[] = [];
     for (let i = 0; i < sortedMarkers.length - 1; i++) {
       const t0 = sortedMarkers[i].time;
       const t1 = sortedMarkers[i + 1].time;
@@ -335,7 +384,6 @@ class MidiBinaryEngine {
           tick,
           bytes: [0xff, 0x58, 0x04, beatsInBar, 0x02, 0x18, 0x08],
         });
-        currentBarStartIdx = i;
       }
 
       // Meta Event Set Tempo (0xFF 0x51 0x03 tt tt tt)
@@ -357,7 +405,7 @@ class MidiBinaryEngine {
     }
 
     // Fonction d'interpolation linéaire : Temps réel (secondes) -> Ticks remappés
-    const secondsToRemappedTick = (sec) => {
+    const secondsToRemappedTick = (sec: number): number => {
       if (sec <= 0) return 0;
       // Recherche du segment [i, i+1] contenant sec
       let idx = 0;
@@ -374,17 +422,25 @@ class MidiBinaryEngine {
     };
 
     // Regroupement des notes et événements par piste musicale
-    const tracksMap = new Map();
+    const tracksMap = new Map<number, EncodedMidiEvent[]>();
+    const eventsForTrack = (track: number): EncodedMidiEvent[] => {
+      let events = tracksMap.get(track);
+      if (!events) {
+        events = [];
+        tracksMap.set(track, events);
+      }
+      return events;
+    };
     midiData.notes.forEach((note) => {
-      const trk = note.track || 0;
-      if (!tracksMap.has(trk)) tracksMap.set(trk, []);
+      const trk = note.track;
+      const trackEvents = eventsForTrack(trk);
       const startTick = secondsToRemappedTick(note.startTime);
       const endTick = Math.max(
         startTick + 10,
         secondsToRemappedTick(note.endTime),
       );
 
-      tracksMap.get(trk).push({
+      trackEvents.push({
         tick: startTick,
         priority: 2,
         bytes: [
@@ -393,7 +449,7 @@ class MidiBinaryEngine {
           note.velocity & 0x7f,
         ],
       });
-      tracksMap.get(trk).push({
+      trackEvents.push({
         tick: endTick,
         priority: 1, // NoteOff avant NoteOn au même tick
         bytes: [0x80 | (note.channel & 0x0f), note.pitch & 0x7f, 0x00],
@@ -401,14 +457,14 @@ class MidiBinaryEngine {
     });
 
     midiData.nonNoteEvents.forEach((ev) => {
-      const trk = ev.track || 0;
-      if (!tracksMap.has(trk)) tracksMap.set(trk, []);
+      const trk = ev.track;
+      const trackEvents = eventsForTrack(trk);
       const tick = secondsToRemappedTick(ev.time);
       const bytes =
         ev.param2 !== null
           ? [ev.status, ev.param1, ev.param2]
           : [ev.status, ev.param1];
-      tracksMap.get(trk).push({
+      trackEvents.push({
         tick,
         priority: 0,
         bytes,
@@ -420,9 +476,9 @@ class MidiBinaryEngine {
     }
 
     // Encodage d'une piste en octets MTrk
-    const encodeTrack = (events) => {
+    const encodeTrack = (events: EncodedMidiEvent[]): Uint8Array => {
       events.sort(
-        (a, b) => a.tick - b.tick || (a.priority || 0) - (b.priority || 0),
+        (a, b) => a.tick - b.tick || (a.priority ?? 0) - (b.priority ?? 0),
       );
       const body = [];
       let lastTick = 0;
@@ -450,14 +506,15 @@ class MidiBinaryEngine {
       return new Uint8Array([...header, ...body]);
     };
 
-    const encodedTracks = [];
+    const encodedTracks: Uint8Array[] = [];
     // Piste 0 : Conductor Track (Tempo & Time Signatures)
     encodedTracks.push(encodeTrack(tempoTrackEvents));
     // Pistes musicales
     Array.from(tracksMap.keys())
       .sort((a, b) => a - b)
       .forEach((trkKey) => {
-        encodedTracks.push(encodeTrack(tracksMap.get(trkKey)));
+        const events = tracksMap.get(trkKey);
+        if (events) encodedTracks.push(encodeTrack(events));
       });
 
     // Header global MThd (Format 1)
@@ -491,5 +548,5 @@ class MidiBinaryEngine {
     });
 
     return new Blob([finalBuffer], { type: "audio/midi" });
-  }
-}
+  },
+};

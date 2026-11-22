@@ -1,5 +1,7 @@
-function createDemoRubatoMidi() {
-  const notes = [];
+import type { MidiData, MidiNote } from "./types.ts";
+
+export function createDemoRubatoMidi(): MidiData {
+  const notes: MidiNote[] = [];
   // Progression d'accords en La mineur / Fa majeur / Do majeur / Mi7 (3/4 Valse rubato)
   const chords = [
     { bass: 45, chord: [57, 60, 64], melody: [72, 71, 69] }, // Am
@@ -43,7 +45,7 @@ function createDemoRubatoMidi() {
   let currentTime = 0.25; // Démarre à 0.25s pour montrer le calage du premier temps
   let beatIdx = 0;
 
-  chords.forEach((barData, barIndex) => {
+  chords.forEach((barData) => {
     for (let b = 0; b < 3; b++) {
       const dur = rubatoBeatDurations[beatIdx++];
       // Basse sur le 1er temps
