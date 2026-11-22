@@ -63,27 +63,100 @@ export function selectMarkerIdsInTimeRange(
   );
 }
 
-function clampRippleDelta(
-  originalTimes: number[],
-  firstMovedIndex: number,
-  requestedDelta: number,
-): number {
-  const firstAllowedTime =
-    firstMovedIndex === 0 ? 0 : originalTimes[firstMovedIndex - 1];
-  return Math.max(
-    requestedDelta,
-    firstAllowedTime - originalTimes[firstMovedIndex],
-  );
-}
-
-function applyRippleDelta(
+export function translateSelectedMarkersAndSuffix(
   markers: BeatMarker[],
+  selectedIds: Set<BeatMarker["id"]>,
   originalTimes: number[],
-  firstMovedIndex: number,
+  rightTime: number,
   delta: number,
 ): void {
-  for (let i = firstMovedIndex; i < markers.length; i++) {
-    markers[i].time = Number((originalTimes[i] + delta).toFixed(4));
+  for (let i = 0; i < markers.length; i++) {
+    if (selectedIds.has(markers[i].id) || originalTimes[i] > rightTime) {
+      markers[i].time = Number((originalTimes[i] + delta).toFixed(4));
+    }
+  }
+}
+
+export function stretchSelectedMarkers(
+  markers: BeatMarker[],
+  selectedIds: Set<BeatMarker["id"]>,
+  leftTime: number,
+  rightTime: number,
+  movedLeftTime: number,
+  movedRightTime: number,
+): void {
+  if (rightTime === leftTime) return;
+  const scale = (movedRightTime - movedLeftTime) / (rightTime - leftTime);
+  for (const marker of markers) {
+    if (!selectedIds.has(marker.id)) continue;
+    marker.time = Number(
+      (movedLeftTime + (marker.time - leftTime) * scale).toFixed(4),
+    );
+  }
+}
+
+export function stretchAroundSplit(
+  markers: BeatMarker[],
+  selectedIds: Set<BeatMarker["id"]>,
+  leftTime: number,
+  splitTime: number,
+  rightTime: number,
+  movedSplitTime: number,
+): void {
+  if (leftTime === rightTime) return;
+  if (splitTime === leftTime) {
+    const scale =
+      rightTime - movedSplitTime === 0
+        ? 0
+        : (rightTime - movedSplitTime) / (rightTime - leftTime);
+    for (const marker of markers) {
+      if (!selectedIds.has(marker.id)) continue;
+      marker.time =
+        marker.time <= splitTime
+          ? leftTime
+          : Number(
+              (movedSplitTime + (marker.time - leftTime) * scale).toFixed(4),
+            );
+    }
+    return;
+  }
+  if (splitTime === rightTime) {
+    const scale = (movedSplitTime - leftTime) / (rightTime - leftTime);
+    for (const marker of markers) {
+      if (!selectedIds.has(marker.id)) continue;
+      marker.time =
+        marker.time === rightTime
+          ? rightTime
+          : Number((leftTime + (marker.time - leftTime) * scale).toFixed(4));
+    }
+    return;
+  }
+  for (const marker of markers) {
+    if (!selectedIds.has(marker.id)) continue;
+    if (marker.time <= splitTime) {
+      const scale = (movedSplitTime - leftTime) / (splitTime - leftTime);
+      marker.time = Number(
+        (leftTime + (marker.time - leftTime) * scale).toFixed(4),
+      );
+    } else {
+      const scale = (rightTime - movedSplitTime) / (rightTime - splitTime);
+      marker.time = Number(
+        (movedSplitTime + (marker.time - splitTime) * scale).toFixed(4),
+      );
+    }
+  }
+}
+
+export function translateAfterRightEdge(
+  markers: BeatMarker[],
+  selectedIds: Set<BeatMarker["id"]>,
+  rightTime: number,
+  delta: number,
+): void {
+  for (const marker of markers) {
+    if (!selectedIds.has(marker.id) && marker.time >= rightTime) {
+      marker.time = Number((marker.time + delta).toFixed(4));
+    }
   }
 }
 
@@ -372,7 +445,7 @@ export class BeatMapperApp {
 
   beginMarkerDrag(
     markerId: BeatMarker["id"] | null,
-    ripple: boolean,
+    mode: MarkerDragState["mode"],
     startX = 0,
   ): void {
     if (markerId === null) return;
@@ -381,38 +454,75 @@ export class BeatMapperApp {
     );
     if (anchorIndex === -1) return;
 
-    if (!this.selectedMarkerIds.has(markerId)) {
+    if (mode === "individual" || !this.selectedMarkerIds.has(markerId)) {
       this.selectedMarkerIds = new Set([markerId]);
     }
     this.selectedMarkerId = markerId;
 
-    let firstMovedIndex = anchorIndex;
-    if (ripple) {
-      for (let i = 0; i < this.markers.length; i++) {
-        if (this.selectedMarkerIds.has(this.markers[i].id)) {
-          firstMovedIndex = i;
-          break;
-        }
-      }
-    }
+    const selectedMarkers = this.markers
+      .filter((marker) => this.selectedMarkerIds.has(marker.id))
+      .map((marker) => marker.time);
+    const leftTime =
+      selectedMarkers.length > 0
+        ? Math.min(...selectedMarkers)
+        : this.markers[anchorIndex].time;
+    const rightTime =
+      selectedMarkers.length > 0 ? Math.max(...selectedMarkers) : leftTime;
+    const splitTime = mode === "inside" ? this.xToTime(startX) : leftTime;
 
     this.draggingMarkerId = markerId;
     this.markerDragState = {
-      ripple,
+      mode,
       anchorTime: this.markers[anchorIndex].time,
-      firstMovedIndex,
       originalTimes: this.markers.map((marker) => marker.time),
       startX,
+      leftTime,
+      rightTime,
+      splitTime,
     };
   }
 
   markerDragTargetTime(x: number): number {
     const dragState = this.markerDragState;
     if (!dragState) return this.xToTime(x);
+    if (dragState.mode === "left-edge") {
+      return this.xToTime(x);
+    }
+    if (dragState.mode === "right-edge") {
+      return this.xToTime(x);
+    }
+    if (dragState.mode === "inside") {
+      return this.xToTime(x);
+    }
     return Math.max(
       0,
       dragState.anchorTime + (x - dragState.startX) / this.pixelsPerSecond,
     );
+  }
+
+  getSelectedTimeEdges(): { leftTime: number; rightTime: number } | null {
+    const times = this.markers
+      .filter((marker) => this.selectedMarkerIds.has(marker.id))
+      .map((marker) => marker.time);
+    if (times.length === 0) return null;
+    return {
+      leftTime: Math.min(...times),
+      rightTime: Math.max(...times),
+    };
+  }
+
+  getSelectionModeAtX(x: number): MarkerDragState["mode"] | null {
+    if (this.activeTool !== "select") return null;
+    const edges = this.getSelectedTimeEdges();
+    if (!edges) return null;
+
+    const leftX = this.timeToX(edges.leftTime);
+    const rightX = this.timeToX(edges.rightTime);
+    const hitTolerance = 8;
+    if (Math.abs(x - leftX) <= hitTolerance) return "left-edge";
+    if (Math.abs(x - rightX) <= hitTolerance) return "right-edge";
+    if (x > leftX && x < rightX) return "inside";
+    return null;
   }
 
   moveMarkerTo(rawTime: number): number | null {
@@ -423,22 +533,62 @@ export class BeatMapperApp {
     if (!marker || !dragState) return null;
 
     const snappedTime = Number(this.snapTimeToNearestNote(rawTime).toFixed(4));
-    if (dragState.ripple) {
-      const requestedDelta = snappedTime - dragState.anchorTime;
-      const delta = clampRippleDelta(
-        dragState.originalTimes,
-        dragState.firstMovedIndex,
-        requestedDelta,
-      );
-      applyRippleDelta(
-        this.markers,
-        dragState.originalTimes,
-        dragState.firstMovedIndex,
-        delta,
-      );
-    } else {
+    if (dragState.mode === "individual") {
       marker.time = snappedTime;
       this.sortMarkers();
+    } else {
+      for (let i = 0; i < this.markers.length; i++) {
+        this.markers[i].time = dragState.originalTimes[i];
+      }
+
+      if (dragState.mode === "left-edge") {
+        const earliestSelectedIndex = this.markers.findIndex((item) =>
+          this.selectedMarkerIds.has(item.id),
+        );
+        const predecessorTime =
+          earliestSelectedIndex > 0
+            ? dragState.originalTimes[earliestSelectedIndex - 1]
+            : 0;
+        const movedLeftTime = Math.max(predecessorTime, snappedTime);
+        const delta = movedLeftTime - dragState.leftTime;
+        translateSelectedMarkersAndSuffix(
+          this.markers,
+          this.selectedMarkerIds,
+          dragState.originalTimes,
+          dragState.rightTime,
+          delta,
+        );
+      } else if (dragState.mode === "right-edge") {
+        const movedRightTime = Math.max(dragState.leftTime, snappedTime);
+        const delta = movedRightTime - dragState.rightTime;
+        stretchSelectedMarkers(
+          this.markers,
+          this.selectedMarkerIds,
+          dragState.leftTime,
+          dragState.rightTime,
+          dragState.leftTime,
+          movedRightTime,
+        );
+        translateAfterRightEdge(
+          this.markers,
+          this.selectedMarkerIds,
+          dragState.rightTime,
+          delta,
+        );
+      } else {
+        const movedSplitTime = Math.max(
+          dragState.leftTime,
+          Math.min(dragState.rightTime, snappedTime),
+        );
+        stretchAroundSplit(
+          this.markers,
+          this.selectedMarkerIds,
+          dragState.leftTime,
+          dragState.splitTime,
+          dragState.rightTime,
+          movedSplitTime,
+        );
+      }
     }
     this.updateStats();
     return marker.time;
@@ -867,10 +1017,44 @@ export class BeatMapperApp {
       if (e.button === 0 && x >= this.pianoWidth) {
         // Vérifier si on clique sur un marqueur existant pour le déplacer
         const hit = this.findMarkerAtX(x);
-        if (hit) {
-          const ripple = this.activeTool === "select";
-          if (!ripple) this.selectedMarkerIds = new Set([hit.id]);
-          this.beginMarkerDrag(hit.id, ripple, x);
+        if (this.activeTool === "select") {
+          const mode = this.getSelectionModeAtX(x);
+          if (mode && hit) {
+            this.beginMarkerDrag(hit.id, mode, x);
+            this.canvas.style.cursor =
+              mode === "left-edge"
+                ? "w-resize"
+                : mode === "right-edge"
+                  ? "e-resize"
+                  : "col-resize";
+            return;
+          }
+          if (mode) {
+            this.beginMarkerDrag(
+              this.markers.find((marker) =>
+                this.selectedMarkerIds.has(marker.id),
+              )?.id ?? null,
+              mode,
+              x,
+            );
+            this.canvas.style.cursor =
+              mode === "left-edge"
+                ? "w-resize"
+                : mode === "right-edge"
+                  ? "e-resize"
+                  : "col-resize";
+            return;
+          }
+          if (hit) {
+            this.selectedMarkerIds = new Set([hit.id]);
+            this.selectedMarkerId = hit.id;
+            this.beginMarkerDrag(hit.id, "left-edge", x);
+            this.canvas.style.cursor = "w-resize";
+            return;
+          }
+        } else if (hit) {
+          this.selectedMarkerIds = new Set([hit.id]);
+          this.beginMarkerDrag(hit.id, "individual", x);
           this.canvas.style.cursor = "ew-resize";
           return;
         }
@@ -888,7 +1072,7 @@ export class BeatMapperApp {
           const snappedTime = this.snapTimeToNearestNote(rawTime);
           this.addMarker(snappedTime, this.activeTool);
           // Permettre un ajustement immédiat en glissant sans relâcher
-          this.beginMarkerDrag(this.selectedMarkerId, false, x);
+          this.beginMarkerDrag(this.selectedMarkerId, "individual", x);
         } else {
           this.clearMarkerSelection();
           this.markerSelectionDrag = {
@@ -958,7 +1142,14 @@ export class BeatMapperApp {
       ) {
         const hit = this.findMarkerAtX(x);
         this.hoveredMarkerId = hit ? hit.id : null;
-        if (hit) {
+        const selectionMode = this.getSelectionModeAtX(x);
+        if (selectionMode === "left-edge") {
+          this.canvas.style.cursor = "w-resize";
+        } else if (selectionMode === "right-edge") {
+          this.canvas.style.cursor = "e-resize";
+        } else if (selectionMode === "inside") {
+          this.canvas.style.cursor = "col-resize";
+        } else if (hit) {
           this.canvas.style.cursor = "ew-resize";
         } else {
           this.canvas.style.cursor =
@@ -1410,6 +1601,13 @@ export class BeatMapperApp {
           right - left,
           height - this.rulerHeight,
         );
+        ctx.fillStyle = "#93c5fd";
+        ctx.fillRect(left - 2, this.rulerHeight + 2, 4, 14);
+        ctx.fillRect(right - 2, this.rulerHeight + 2, 4, 14);
+        ctx.strokeStyle = "rgba(147, 197, 253, 0.9)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(left - 5, this.rulerHeight + 2, 10, 14);
+        ctx.strokeRect(right - 5, this.rulerHeight + 2, 10, 14);
       }
     }
 

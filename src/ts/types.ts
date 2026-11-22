@@ -50,11 +50,13 @@ export interface MidiData {
 }
 
 export interface MarkerDragState {
-  ripple: boolean;
+  mode: "left-edge" | "right-edge" | "inside" | "individual";
   anchorTime: number;
-  firstMovedIndex: number;
   originalTimes: number[];
   startX: number;
+  leftTime: number;
+  rightTime: number;
+  splitTime: number;
 }
 
 export interface MarkerSelectionDrag {
