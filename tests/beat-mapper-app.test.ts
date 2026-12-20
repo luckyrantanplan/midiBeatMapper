@@ -517,9 +517,8 @@ void test("notation rhythm scales with denominator and supports triplets", () =>
     { duration: "32", slots: 1 },
   ]);
   assert.ok(
-    Math.abs(
-      tripletGrid.measures[0].fragments[0].startPosition - 1 / 12,
-    ) < 1e-6,
+    Math.abs(tripletGrid.measures[0].fragments[0].startPosition - 1 / 12) <
+      1e-6,
   );
 });
 

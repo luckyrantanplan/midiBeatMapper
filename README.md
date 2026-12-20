@@ -76,7 +76,7 @@ When musicians record free-form performances (_rubato_, expressive timing, or re
 | **`3`**                      | Place Bar Start (downbeat) tool                      |
 | **`T`**                      | Tap Beat in real time during playback                |
 | **`M`**                      | Tap Measure (Bar Start) in real time during playback |
-| **`Ctrl+Z` / `Cmd+Z`**       | Undo the latest note or marker edit                   |
+| **`Ctrl+Z` / `Cmd+Z`**       | Undo the latest note or marker edit                  |
 | **`Delete` / `Right-Click`** | Delete selected or hovered marker                    |
 
 ---

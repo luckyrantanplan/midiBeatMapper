@@ -1,10 +1,7 @@
 import { createDemoRubatoMidi } from "./demo-rubato-midi.ts";
 import { EditHistory } from "./edit-history.ts";
 import { MidiBinaryEngine } from "./midi-binary-engine.ts";
-import {
-  getNotationWindow,
-  quantizeNoteOnsets,
-} from "./music-theory.ts";
+import { getNotationWindow, quantizeNoteOnsets } from "./music-theory.ts";
 import {
   buildNotationPreviewData,
   renderNotationPreview as drawNotationPreview,
@@ -711,7 +708,8 @@ export class BeatMapperApp {
   editSnapshotsEqual(first: EditSnapshot, second: EditSnapshot): boolean {
     return (
       JSON.stringify(first.markers) === JSON.stringify(second.markers) &&
-      JSON.stringify(first.noteTimings) === JSON.stringify(second.noteTimings) &&
+      JSON.stringify(first.noteTimings) ===
+        JSON.stringify(second.noteTimings) &&
       first.midiDuration === second.midiDuration
     );
   }
@@ -729,7 +727,10 @@ export class BeatMapperApp {
   commitMarkerDragHistory(): void {
     if (
       this.markerDragBefore &&
-      !this.editSnapshotsEqual(this.markerDragBefore, this.captureEditSnapshot())
+      !this.editSnapshotsEqual(
+        this.markerDragBefore,
+        this.captureEditSnapshot(),
+      )
     ) {
       this.recordUndoSnapshot(this.markerDragBefore);
     }
@@ -1810,9 +1811,7 @@ export class BeatMapperApp {
     const container = getById("notationPreviewScore");
     const cursorTime = this.xToTime(this.mousePos.x);
     const window = getNotationWindow(this.markers, cursorTime);
-    const denominator = Number(
-      getById("selectNotationDenominator").value,
-    );
+    const denominator = Number(getById("selectNotationDenominator").value);
     const subdivisionsPerBeat = Number(getById("selectQuantizeGrid").value);
     const signature = [
       window?.startTime ?? "no-window",
@@ -1826,7 +1825,8 @@ export class BeatMapperApp {
     getById("notationPreviewKey").textContent = "";
 
     if (!this.midiData) {
-      container.textContent = "Chargez un fichier MIDI pour afficher les notes.";
+      container.textContent =
+        "Chargez un fichier MIDI pour afficher les notes.";
       return;
     }
 
@@ -1838,7 +1838,8 @@ export class BeatMapperApp {
       subdivisionsPerBeat,
     );
     if (!data) {
-      container.textContent = "Ajoutez des débuts de mesure pour afficher la partition.";
+      container.textContent =
+        "Ajoutez des débuts de mesure pour afficher la partition.";
       return;
     }
     if (!data.measures.some((measure) => measure.fragments.length > 0)) {

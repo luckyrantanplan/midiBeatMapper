@@ -25,9 +25,7 @@ const MAJOR_PROFILE = [
 const MINOR_PROFILE = [
   6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17,
 ];
-const MAJOR_FIFTHS_BY_PITCH_CLASS = [
-  0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5,
-];
+const MAJOR_FIFTHS_BY_PITCH_CLASS = [0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5];
 const KEY_NAMES_BY_FIFTHS: Record<number, { major: string; minor: string }> = {
   [-7]: { major: "Cb", minor: "Ab" },
   [-6]: { major: "Gb", minor: "Eb" },
@@ -125,7 +123,9 @@ export function quantizeNoteOnsets(
   subdivisionsPerBeat: number,
 ): MidiNote[] | null {
   if (!Number.isInteger(subdivisionsPerBeat) || subdivisionsPerBeat < 1) {
-    throw new RangeError("Grid subdivisions per beat must be a positive integer.");
+    throw new RangeError(
+      "Grid subdivisions per beat must be a positive integer.",
+    );
   }
   const sortedMarkers = sortedUsableMarkers(markers);
   if (
@@ -164,17 +164,24 @@ export function getNotationWindow(
   markers: BeatMarker[],
   cursorTime: number,
 ): NotationWindow | null {
-  const barTimes = [...new Set(
-    markers
-      .filter((marker) => marker.type === "bar" && Number.isFinite(marker.time))
-      .map((marker) => marker.time),
-  )].sort((a, b) => a - b);
+  const barTimes = [
+    ...new Set(
+      markers
+        .filter(
+          (marker) => marker.type === "bar" && Number.isFinite(marker.time),
+        )
+        .map((marker) => marker.time),
+    ),
+  ].sort((a, b) => a - b);
   if (barTimes.length < 2) return null;
 
   const lastMeasureDuration =
     barTimes[barTimes.length - 1] - barTimes[barTimes.length - 2];
   if (lastMeasureDuration <= 0) return null;
-  const boundaries = [...barTimes, barTimes[barTimes.length - 1] + lastMeasureDuration];
+  const boundaries = [
+    ...barTimes,
+    barTimes[barTimes.length - 1] + lastMeasureDuration,
+  ];
   const measureCount = boundaries.length - 1;
   let cursorMeasure = 0;
   while (
@@ -229,7 +236,8 @@ export function inferKeySignature(pitches: number[]): KeySignature | null {
   }
   if (!best) return null;
 
-  const relativeMajor = best.mode === "minor" ? (best.tonic + 3) % 12 : best.tonic;
+  const relativeMajor =
+    best.mode === "minor" ? (best.tonic + 3) % 12 : best.tonic;
   const fifths = MAJOR_FIFTHS_BY_PITCH_CLASS[relativeMajor];
   return {
     tonic: KEY_NAMES_BY_FIFTHS[fifths][best.mode],
