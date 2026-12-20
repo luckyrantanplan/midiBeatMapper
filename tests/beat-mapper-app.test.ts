@@ -1,14 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { EditHistory } from "../src/ts/edit-history.ts";
 import {
-  BeatMapperApp,
+  computeMarkerDisplayItems,
   selectMarkerIdsInTimeRange,
-  stretchSelectedMarkers,
   stretchAroundSplit,
+  stretchSelectedMarkers,
   translateAfterRightEdge,
   translateSelectedMarkersAndSuffix,
-} from "../src/ts/beat-mapper-app.ts";
-import { EditHistory } from "../src/ts/edit-history.ts";
+} from "../src/ts/marker-geometry.ts";
+import {
+  editSnapshotsEqual,
+  MarkerTimelineModel,
+} from "../src/ts/marker-timeline-model.ts";
+import { MidiBinaryEngine } from "../src/ts/midi-binary-engine.ts";
 import {
   getNotationWindow,
   inferKeySignature,
@@ -17,58 +22,101 @@ import {
   timeToBeatPosition,
 } from "../src/ts/music-theory.ts";
 import {
+  applyNominalMetricDurations,
+  assignVoices,
   buildNotationPreviewData,
   decomposeNotationSlots,
+  groupMeasureEvents,
+  prepareMeasureVoices,
 } from "../src/ts/notation-preview.ts";
 import {
+  clampFrameDeltaSeconds,
   getPlaybackTimeStep,
   getScaledNoteDuration,
 } from "../src/ts/web-audio-midi-player.ts";
-import type { BeatMarker } from "../src/ts/types.ts";
+import type { BeatMarker, MidiData } from "../src/ts/types.ts";
 
 type TestMarker = Pick<BeatMarker, "id" | "time"> &
   Partial<Pick<BeatMarker, "type">>;
 
-function createApp(
+interface TestTimelineHarness {
+  timeline: MarkerTimelineModel;
+  snapTimeToNearestNote: (time: number) => number;
+  getUndoResetCount: () => number;
+  getStatsUpdateCount: () => number;
+}
+
+function createTimeline(
   markers: TestMarker[],
   selectedIds: BeatMarker["id"][] = [],
-): BeatMapperApp {
-  const typedMarkers: BeatMarker[] = markers.map((marker) => ({
+): TestTimelineHarness {
+  let statsUpdateCount = 0;
+  let undoResetCount = 0;
+  let snapFn = (time: number): number => time;
+
+  const timeline = new MarkerTimelineModel({
+    getMidiData: () => null,
+    snapTimeToNearestNote: (time) => snapFn(time),
+    onMarkersChanged: () => {
+      statsUpdateCount += 1;
+    },
+    onUndoApplied: () => {
+      undoResetCount += 1;
+    },
+  });
+
+  timeline.markers = markers.map((marker) => ({
     id: marker.id,
     time: marker.time,
     type: marker.type ?? "beat",
   }));
-  return Object.assign(
-    Object.create(BeatMapperApp.prototype) as BeatMapperApp,
-    {
-      markers: typedMarkers,
-      history: new EditHistory(100),
-      markerDragBefore: null,
-      selectedMarkerIds: new Set(selectedIds),
-      selectedMarkerId: null,
-      draggingMarkerId: null,
-      markerDragState: null,
-      player: {
-        scheduleResetCount: 0,
-        resetSchedule() {
-          this.scheduleResetCount += 1;
-        },
-      },
-      pixelsPerSecond: 100,
-      snapTimeToNearestNote: (time: number) => time,
-      statsUpdateCount: 0,
-      toastMessages: [] as string[],
-      showToast(message: string) {
-        this.toastMessages.push(message);
-      },
-      updateStats() {
-        this.statsUpdateCount += 1;
-      },
-      sortMarkers() {
-        this.markers.sort((a, b) => a.time - b.time);
-      },
+  timeline.selectedMarkerIds = new Set(selectedIds);
+
+  return {
+    timeline,
+    get snapTimeToNearestNote() {
+      return snapFn;
     },
-  );
+    set snapTimeToNearestNote(fn: (time: number) => number) {
+      snapFn = fn;
+    },
+    getUndoResetCount: () => undoResetCount,
+    getStatsUpdateCount: () => statsUpdateCount,
+  };
+}
+
+function buildMidiFile(tracks: number[][], ppq = 480): ArrayBuffer {
+  const mthd = [
+    0x4d,
+    0x54,
+    0x68,
+    0x64,
+    0x00,
+    0x00,
+    0x00,
+    0x06,
+    0x00,
+    0x01,
+    (tracks.length >> 8) & 0xff,
+    tracks.length & 0xff,
+    (ppq >> 8) & 0xff,
+    ppq & 0xff,
+  ];
+  const bytes = [...mthd];
+  for (const track of tracks) {
+    bytes.push(
+      0x4d,
+      0x54,
+      0x72,
+      0x6b,
+      (track.length >> 24) & 0xff,
+      (track.length >> 16) & 0xff,
+      (track.length >> 8) & 0xff,
+      track.length & 0xff,
+      ...track,
+    );
+  }
+  return new Uint8Array(bytes).buffer;
 }
 
 void test("range selection includes both endpoints and beat and bar markers", () => {
@@ -86,50 +134,74 @@ void test("range selection includes both endpoints and beat and bar markers", ()
   );
 });
 
+void test("computeMarkerDisplayItems derives bar, beat, and BPM once", () => {
+  const items = computeMarkerDisplayItems([
+    { id: 1, time: 0, type: "bar" },
+    { id: 2, time: 0.5, type: "beat" },
+    { id: 3, time: 1, type: "beat" },
+    { id: 4, time: 1.75, type: "bar" },
+  ]);
+
+  assert.deepEqual(
+    items.map((item) => ({
+      id: item.marker.id,
+      bar: item.barNumber,
+      beat: item.beatInBar,
+      bpm: item.segmentBpmText,
+    })),
+    [
+      { id: 1, bar: 1, beat: 1, bpm: "120" },
+      { id: 2, bar: 1, beat: 2, bpm: "120" },
+      { id: 3, bar: 1, beat: 3, bpm: "80" },
+      { id: 4, bar: 2, beat: 1, bpm: "" },
+    ],
+  );
+});
+
 void test("left-edge drag translates one selected marker and its right suffix", () => {
-  const app = createApp([
+  const { timeline } = createTimeline([
     { id: "before", time: 0.5 },
     { id: "selected", time: 1 },
     { id: "later", time: 2 },
     { id: "later-2", time: 3 },
   ]);
-  app.selectedMarkerIds = new Set(["selected"]);
-  app.beginMarkerDrag("selected", "left-edge", 100);
-  app.moveMarkerTo(1.5);
+  timeline.selectedMarkerIds = new Set(["selected"]);
+  timeline.beginMarkerDrag("selected", "left-edge", 100, 1);
+  timeline.moveMarkerTo(1.5);
 
   assert.deepEqual(
-    app.markers.map((marker) => marker.time),
+    timeline.markers.map((marker) => marker.time),
     [0.5, 1.5, 2.5, 3.5],
   );
 });
 
 void test("left-edge movement is clamped at the previous marker or time zero", () => {
-  const app = createApp([
+  const { timeline } = createTimeline([
     { id: "previous", time: 0.5 },
     { id: "selected", time: 1.2 },
     { id: "later", time: 2 },
   ]);
-  app.beginMarkerDrag("selected", "left-edge");
-  app.moveMarkerTo(0.1);
+  timeline.beginMarkerDrag("selected", "left-edge", 0, 1.2);
+  timeline.moveMarkerTo(0.1);
   assert.deepEqual(
-    app.markers.map((marker) => marker.time),
+    timeline.markers.map((marker) => marker.time),
     [0.5, 0.5, 1.3],
   );
 
-  const firstMarkerApp = createApp([
+  const first = createTimeline([
     { id: "selected", time: 0.5 },
     { id: "later", time: 1.2 },
-  ]);
-  firstMarkerApp.beginMarkerDrag("selected", "left-edge");
-  firstMarkerApp.moveMarkerTo(0);
+  ]).timeline;
+  first.beginMarkerDrag("selected", "left-edge", 0, 0.5);
+  first.moveMarkerTo(0);
   assert.deepEqual(
-    firstMarkerApp.markers.map((marker) => marker.time),
+    first.markers.map((marker) => marker.time),
     [0, 0.7],
   );
 });
 
 void test("left-edge drag translates a selected group and its right suffix", () => {
-  const app = createApp(
+  const { timeline } = createTimeline(
     [
       { id: "before", time: 0.5 },
       { id: "left", time: 1 },
@@ -140,11 +212,11 @@ void test("left-edge drag translates a selected group and its right suffix", () 
     ],
     ["left", "middle", "right"],
   );
-  app.beginMarkerDrag("left", "left-edge", 100);
-  app.moveMarkerTo(1.5);
+  timeline.beginMarkerDrag("left", "left-edge", 100, 1);
+  timeline.moveMarkerTo(1.5);
 
   assert.deepEqual(
-    app.markers.map((marker) => marker.time),
+    timeline.markers.map((marker) => marker.time),
     [0.5, 1.5, 2.5, 3.5, 4.5, 5.5],
   );
 });
@@ -187,7 +259,7 @@ void test("right-edge stretch moves selected markers and only the right suffix",
 });
 
 void test("right-edge drag stretches past the suffix and translates it freely", () => {
-  const app = createApp(
+  const { timeline } = createTimeline(
     [
       { id: "outside-left", time: 0.5 },
       { id: "left", time: 1 },
@@ -198,11 +270,11 @@ void test("right-edge drag stretches past the suffix and translates it freely", 
     ],
     ["left", "middle", "right"],
   );
-  app.beginMarkerDrag("right", "right-edge", 300);
-  app.moveMarkerTo(7);
+  timeline.beginMarkerDrag("right", "right-edge", 300, 3);
+  timeline.moveMarkerTo(7);
 
   assert.deepEqual(
-    app.markers.map((marker) => [marker.id, marker.time]),
+    timeline.markers.map((marker) => [marker.id, marker.time]),
     [
       ["outside-left", 0.5],
       ["left", 1],
@@ -231,34 +303,35 @@ void test("interior stretch squeezes and stretches around the moving split", () 
 });
 
 void test("note snapping determines the right-edge position", () => {
-  const app = createApp(
+  const harness = createTimeline(
     [
       { id: "left", time: 1 },
       { id: "right", time: 3 },
     ],
     ["left", "right"],
   );
-  app.snapTimeToNearestNote = (time) => time - 0.2;
-  app.beginMarkerDrag("right", "right-edge", 300);
-  app.moveMarkerTo(4);
+  harness.snapTimeToNearestNote = (time) => time - 0.2;
+  harness.timeline.beginMarkerDrag("right", "right-edge", 300, 3);
+  harness.timeline.moveMarkerTo(4);
   assert.deepEqual(
-    app.markers.map((marker) => marker.time),
+    harness.timeline.markers.map((marker) => marker.time),
     [1.0, 3.8],
   );
 });
 
 void test("individual drag keeps its anchor while sorting across other markers", () => {
-  const app = createApp([
+  const { timeline } = createTimeline([
     { id: "before", time: 1 },
     { id: "dragged", time: 2 },
     { id: "after", time: 3 },
   ]);
-  app.beginMarkerDrag("dragged", "individual", 200);
+  const xToTime = (px: number): number => px / 100;
+  timeline.beginMarkerDrag("dragged", "individual", 200, 2);
 
-  assert.equal(app.markerDragTargetTime(250), 2.5);
-  app.moveMarkerTo(app.markerDragTargetTime(250));
+  assert.equal(timeline.markerDragTargetTime(250, 100, xToTime), 2.5);
+  timeline.moveMarkerTo(timeline.markerDragTargetTime(250, 100, xToTime));
   assert.deepEqual(
-    app.markers.map((marker) => [marker.id, marker.time]),
+    timeline.markers.map((marker) => [marker.id, marker.time]),
     [
       ["before", 1],
       ["dragged", 2.5],
@@ -266,10 +339,10 @@ void test("individual drag keeps its anchor while sorting across other markers",
     ],
   );
 
-  assert.equal(app.markerDragTargetTime(350), 3.5);
-  app.moveMarkerTo(app.markerDragTargetTime(350));
+  assert.equal(timeline.markerDragTargetTime(350, 100, xToTime), 3.5);
+  timeline.moveMarkerTo(timeline.markerDragTargetTime(350, 100, xToTime));
   assert.deepEqual(
-    app.markers.map((marker) => [marker.id, marker.time]),
+    timeline.markers.map((marker) => [marker.id, marker.time]),
     [
       ["before", 1],
       ["after", 3],
@@ -277,10 +350,10 @@ void test("individual drag keeps its anchor while sorting across other markers",
     ],
   );
 
-  assert.equal(app.markerDragTargetTime(400), 4);
-  app.moveMarkerTo(app.markerDragTargetTime(400));
+  assert.equal(timeline.markerDragTargetTime(400, 100, xToTime), 4);
+  timeline.moveMarkerTo(timeline.markerDragTargetTime(400, 100, xToTime));
   assert.deepEqual(
-    app.markers.map((marker) => [marker.id, marker.time]),
+    timeline.markers.map((marker) => [marker.id, marker.time]),
     [
       ["before", 1],
       ["after", 3],
@@ -290,84 +363,130 @@ void test("individual drag keeps its anchor while sorting across other markers",
 });
 
 void test("beat/bar marker drags outside Selection mode remain individual", () => {
-  const app = createApp([
+  const { timeline } = createTimeline([
     { id: "first", time: 0 },
     { id: "selected", time: 1 },
     { id: "later", time: 2 },
   ]);
-  app.beginMarkerDrag("selected", "individual", 100);
-  app.moveMarkerTo(1.5);
+  timeline.beginMarkerDrag("selected", "individual", 100, 1);
+  timeline.moveMarkerTo(1.5);
 
   assert.deepEqual(
-    app.markers.map((marker) => marker.time),
+    timeline.markers.map((marker) => marker.time),
     [0, 1.5, 2],
   );
 });
 
 void test("one marker drag creates one undo step and restores its original position", () => {
-  const app = createApp([
+  const harness = createTimeline([
     { id: "first", time: 0 },
     { id: "dragged", time: 1 },
     { id: "last", time: 2 },
   ]);
-  app.beginMarkerDrag("dragged", "individual", 100);
-  app.moveMarkerTo(1.4);
-  app.moveMarkerTo(1.6);
-  app.commitMarkerDragHistory();
+  const { timeline } = harness;
+  timeline.beginMarkerDrag("dragged", "individual", 100, 1);
+  timeline.moveMarkerTo(1.4);
+  timeline.moveMarkerTo(1.6);
+  timeline.commitMarkerDragHistory();
 
-  assert.equal(app.history.size, 1);
+  assert.equal(timeline.history.size, 1);
   assert.deepEqual(
-    app.markers.map((marker) => marker.time),
+    timeline.markers.map((marker) => marker.time),
     [0, 1.6, 2],
   );
-  app.undoEdit();
+  assert.equal(timeline.undoEdit(), true);
   assert.deepEqual(
-    app.markers.map((marker) => marker.time),
+    timeline.markers.map((marker) => marker.time),
     [0, 1, 2],
   );
-  assert.equal(app.history.size, 0);
+  assert.equal(timeline.history.size, 0);
+  assert.equal(harness.getUndoResetCount(), 1);
 });
 
-void test("marker additions and deletions can both be undone", () => {
-  const app = createApp([]);
-  app.addMarker(1, "bar");
-  assert.equal(app.markers.length, 1);
-  app.undoEdit();
-  assert.equal(app.markers.length, 0);
+void test("marker additions and deletions can both be undone with deterministic IDs", () => {
+  const { timeline } = createTimeline([]);
+  timeline.addMarker(1, "bar");
+  const firstId = timeline.markers[0].id;
+  timeline.addMarker(2, "beat");
+  const secondId = timeline.markers[1].id;
+  assert.notEqual(firstId, secondId);
+  assert.equal(typeof firstId, "number");
+  assert.equal(typeof secondId, "number");
 
-  app.addMarker(2, "beat");
-  const markerId = app.markers[0].id;
-  app.deleteMarker(markerId);
-  assert.equal(app.markers.length, 0);
-  app.undoEdit();
+  timeline.deleteMarker(secondId);
+  assert.equal(timeline.markers.length, 1);
+  timeline.undoEdit();
   assert.deepEqual(
-    app.markers.map((marker) => ({ time: marker.time, type: marker.type })),
-    [{ time: 2, type: "beat" }],
+    timeline.markers.map((marker) => ({
+      time: marker.time,
+      type: marker.type,
+    })),
+    [
+      { time: 1, type: "bar" },
+      { time: 2, type: "beat" },
+    ],
   );
+  timeline.undoEdit();
+  timeline.undoEdit();
+  assert.equal(timeline.markers.length, 0);
 });
 
 void test("changing a marker type preserves its position and is undoable", () => {
-  const app = createApp([{ id: "beat", time: 1.2345 }]);
+  const { timeline } = createTimeline([{ id: "beat", time: 1.2345 }]);
 
-  app.setMarkerType("beat", "bar");
+  timeline.setMarkerType("beat", "bar");
 
-  assert.deepEqual(app.markers, [{ id: "beat", time: 1.2345, type: "bar" }]);
-  assert.equal(app.selectedMarkerId, "beat");
-  assert.equal(app.history.size, 1);
+  assert.deepEqual(timeline.markers, [
+    { id: "beat", time: 1.2345, type: "bar" },
+  ]);
+  assert.equal(timeline.selectedMarkerId, "beat");
+  assert.equal(timeline.history.size, 1);
 
-  app.undoEdit();
+  timeline.undoEdit();
 
-  assert.deepEqual(app.markers, [{ id: "beat", time: 1.2345, type: "beat" }]);
+  assert.deepEqual(timeline.markers, [
+    { id: "beat", time: 1.2345, type: "beat" },
+  ]);
 
-  app.setMarkerType("beat", "bar");
-  app.setMarkerType("beat", "beat");
+  timeline.setMarkerType("beat", "bar");
+  timeline.setMarkerType("beat", "beat");
 
-  assert.deepEqual(app.markers, [{ id: "beat", time: 1.2345, type: "beat" }]);
-  assert.equal(app.history.size, 2);
+  assert.deepEqual(timeline.markers, [
+    { id: "beat", time: 1.2345, type: "beat" },
+  ]);
+  assert.equal(timeline.history.size, 2);
 
-  app.undoEdit();
+  timeline.undoEdit();
 
-  assert.deepEqual(app.markers, [{ id: "beat", time: 1.2345, type: "bar" }]);
+  assert.deepEqual(timeline.markers, [
+    { id: "beat", time: 1.2345, type: "bar" },
+  ]);
+});
+
+void test("editSnapshotsEqual compares snapshots structurally without JSON serialization", () => {
+  const base = {
+    markers: [{ id: 1, time: 0.5, type: "bar" as const }],
+    noteTimings: [{ startTime: 0.5, endTime: 1, duration: 0.5 }],
+    midiDuration: 4,
+  };
+  const same = {
+    markers: [{ id: 1, time: 0.5, type: "bar" as const }],
+    noteTimings: [{ startTime: 0.5, endTime: 1, duration: 0.5 }],
+    midiDuration: 4,
+  };
+  const changedMarker = {
+    ...same,
+    markers: [{ id: 1, time: 0.6, type: "bar" as const }],
+  };
+  const changedNote = {
+    ...same,
+    noteTimings: [{ startTime: 0.5, endTime: 1.1, duration: 0.6 }],
+  };
+
+  assert.equal(editSnapshotsEqual(base, same), true);
+  assert.equal(editSnapshotsEqual(base, changedMarker), false);
+  assert.equal(editSnapshotsEqual(base, changedNote), false);
+  assert.equal(editSnapshotsEqual(base, { ...same, midiDuration: 5 }), false);
 });
 
 void test("undo history discards the oldest snapshot at its configured limit", () => {
@@ -380,6 +499,175 @@ void test("undo history discards the oldest snapshot at its configured limit", (
   assert.equal(history.undo(), 3);
   assert.equal(history.undo(), 2);
   assert.equal(history.undo(), null);
+});
+
+void test("MidiBinaryEngine parses running status, tempo changes, and non-note events", () => {
+  const tempoTrack = [
+    0x00,
+    0xff,
+    0x58,
+    0x04,
+    0x03,
+    0x02,
+    0x18,
+    0x08, // 3/4 at tick 0
+    0x00,
+    0xff,
+    0x51,
+    0x03,
+    0x07,
+    0xa1,
+    0x20, // 120 BPM (500000 uspb)
+    0x83,
+    0x60,
+    0xff,
+    0x51,
+    0x03,
+    0x0f,
+    0x42,
+    0x40, // tick 480: 60 BPM (1000000 uspb)
+    0x00,
+    0xff,
+    0x2f,
+    0x00,
+  ];
+  // Use running status for NoteOn (0x90) and NoteOn velocity=0 as NoteOff
+  const noteTrack = [
+    0x00,
+    0xc0,
+    0x05, // Program Change ch0 -> 5 at tick 0
+    0x00,
+    0x90,
+    60,
+    100, // C4 on at tick 0 (0.0s)
+    0x83,
+    0x60,
+    64,
+    90, // E4 on via running status at tick 480 (0.5s)
+    0x83,
+    0x60,
+    60,
+    0, // C4 off via vel=0 at tick 960 (1.5s)
+    0x00,
+    64,
+    0, // E4 off via vel=0 at tick 960 (1.5s)
+    0x00,
+    0xff,
+    0x2f,
+    0x00,
+  ];
+  const parsed = MidiBinaryEngine.parse(buildMidiFile([tempoTrack, noteTrack]));
+
+  assert.equal(parsed.ppq, 480);
+  assert.equal(parsed.originalTimeSigs[0]?.numerator, 3);
+  assert.equal(parsed.originalTimeSigs[0]?.denominator, 4);
+  assert.equal(parsed.originalTempos.length, 2);
+  assert.equal(parsed.originalTempos[1]?.time, 0.5);
+  assert.equal(parsed.nonNoteEvents.length, 1);
+  assert.equal(parsed.nonNoteEvents[0]?.status, 0xc0);
+  assert.equal(parsed.nonNoteEvents[0]?.param1, 5);
+  assert.equal(parsed.nonNoteEvents[0]?.param2, null);
+
+  assert.equal(parsed.notes.length, 2);
+  assert.equal(parsed.notes[0]?.pitch, 60);
+  assert.equal(parsed.notes[0]?.startTime, 0);
+  assert.equal(parsed.notes[0]?.endTime, 1.5);
+  assert.equal(parsed.notes[1]?.pitch, 64);
+  assert.equal(parsed.notes[1]?.startTime, 0.5);
+  assert.equal(parsed.notes[1]?.endTime, 1.5);
+});
+
+void test("MidiBinaryEngine exportRemappedMidi round-trips without mutating markers", async () => {
+  const input: MidiData = {
+    ppq: 480,
+    duration: 2.0,
+    notes: [
+      {
+        pitch: 60,
+        velocity: 100,
+        channel: 0,
+        track: 0,
+        startTime: 0,
+        endTime: 0.5,
+        duration: 0.5,
+      },
+      {
+        pitch: 67,
+        velocity: 88,
+        channel: 1,
+        track: 1,
+        startTime: 0.5,
+        endTime: 1.5,
+        duration: 1.0,
+      },
+    ],
+    nonNoteEvents: [
+      { time: 0.25, track: 0, status: 0xb0, param1: 64, param2: 127 },
+    ],
+    originalTempos: [{ time: 0, uspb: 500000, tick: 0 }],
+    originalTimeSigs: [{ time: 0, numerator: 4, denominator: 4, tick: 0 }],
+  };
+  const markers = [
+    { time: 1.5, type: "beat" as const },
+    { time: 0.5, type: "beat" as const },
+    { time: 0, type: "bar" as const },
+  ];
+  const originalOrder = markers.map((marker) => marker.time);
+
+  const blob = MidiBinaryEngine.exportRemappedMidi(input, markers);
+  assert.deepEqual(
+    markers.map((marker) => marker.time),
+    originalOrder,
+  );
+
+  const reparsed = MidiBinaryEngine.parse(await blob.arrayBuffer());
+  assert.equal(reparsed.notes.length, 2);
+  assert.equal(reparsed.notes[0]?.pitch, 60);
+  assert.equal(reparsed.notes[0]?.velocity, 100);
+  assert.equal(reparsed.notes[1]?.pitch, 67);
+  assert.equal(reparsed.notes[1]?.channel, 1);
+  assert.ok(Math.abs((reparsed.notes[0]?.endTime ?? 0) - 0.5) < 0.01);
+  assert.ok(Math.abs((reparsed.notes[1]?.startTime ?? 0) - 0.5) < 0.01);
+  assert.ok(Math.abs((reparsed.notes[1]?.endTime ?? 0) - 1.5) < 0.01);
+  assert.equal(reparsed.nonNoteEvents.length, 1);
+  assert.equal(reparsed.nonNoteEvents[0]?.status, 0xb0);
+  assert.equal(reparsed.nonNoteEvents[0]?.param2, 127);
+});
+
+void test("MidiBinaryEngine rejects invalid headers and handles truncated tracks safely", () => {
+  assert.throws(() => MidiBinaryEngine.parse(new Uint8Array(8).buffer));
+  assert.throws(() =>
+    MidiBinaryEngine.parse(
+      new Uint8Array([0x58, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 1, 0, 1, 1, 0xe0])
+        .buffer,
+    ),
+  );
+  assert.throws(() =>
+    MidiBinaryEngine.parse(
+      new Uint8Array([0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 99, 0, 1, 0, 1, 1, 0xe0])
+        .buffer,
+    ),
+  );
+
+  // Truncated channel event (missing param2), truncated meta event, and truncated SysEx
+  const truncatedChannel = MidiBinaryEngine.parse(
+    buildMidiFile([[0x00, 0x90, 60]]),
+  );
+  assert.equal(truncatedChannel.notes.length, 0);
+
+  const truncatedMeta = MidiBinaryEngine.parse(buildMidiFile([[0x00, 0xff]]));
+  assert.equal(truncatedMeta.notes.length, 0);
+
+  const truncatedSysex = MidiBinaryEngine.parse(
+    buildMidiFile([[0x00, 0xf0, 0x7f, 0x01]]),
+  );
+  assert.equal(truncatedSysex.notes.length, 0);
+
+  const strayDataByte = MidiBinaryEngine.parse(
+    buildMidiFile([[0x00, 0x40, 0x00, 0x90, 60, 80, 0x60, 0x80, 60, 0]]),
+  );
+  assert.equal(strayDataByte.notes.length, 1);
+  assert.equal(strayDataByte.notes[0]?.pitch, 60);
 });
 
 void test("quantization uses beat-map interpolation and preserves note duration", () => {
@@ -511,6 +799,124 @@ void test("notation preview infers marker-count meter and ties notes across bars
   assert.equal(preview.measures[1].fragments[0].startPosition, 0.75);
 });
 
+void test("notation voice assignment splits overlapping lines and merges near-simultaneous chords", () => {
+  const gridStep = 1 / 16;
+  const measure = {
+    startTime: 0,
+    endTime: 4,
+    startPosition: 0,
+    endPosition: 1,
+    numerator: 4,
+    fragments: [
+      {
+        sourceId: 0,
+        pitch: 64,
+        startPosition: 0,
+        endPosition: 0.5,
+        tieFromPrevious: false,
+        tieToNext: false,
+      },
+      {
+        sourceId: 1,
+        pitch: 67,
+        startPosition: gridStep,
+        endPosition: 0.25,
+        tieFromPrevious: false,
+        tieToNext: false,
+      },
+      {
+        sourceId: 2,
+        pitch: 72,
+        startPosition: 0.25,
+        endPosition: 0.5,
+        tieFromPrevious: false,
+        tieToNext: false,
+      },
+    ],
+  };
+
+  const grouped = groupMeasureEvents(measure, "treble", gridStep, 16);
+  const lanes = assignVoices(grouped);
+
+  assert.equal(lanes.length, 2);
+  assert.deepEqual(lanes[0].events[0].pitches, [64, 67]);
+  assert.equal(lanes[0].events[0].soundingEndSlot, 8);
+  assert.deepEqual(lanes[1].events[0].pitches, [72]);
+  assert.equal(lanes[1].events[0].startSlot, 4);
+});
+
+void test("notation staccato detection respects gate ratio and excludes tied notes", () => {
+  const measure = {
+    startTime: 0,
+    endTime: 4,
+    startPosition: 0,
+    endPosition: 1,
+    numerator: 4,
+    fragments: [
+      // Beat 1: sounding 1/16, nominal 4/16 -> ratio 0.25 -> staccato
+      {
+        sourceId: 0,
+        pitch: 60,
+        startPosition: 0,
+        endPosition: 1 / 16,
+        tieFromPrevious: false,
+        tieToNext: false,
+      },
+      // Beat 2: sounding 3/16, nominal 4/16 -> ratio 0.75 -> legato
+      {
+        sourceId: 1,
+        pitch: 62,
+        startPosition: 4 / 16,
+        endPosition: 7 / 16,
+        tieFromPrevious: false,
+        tieToNext: false,
+      },
+      // Beat 3: short sounding 1/16, nominal 8/16, BUT tied -> never staccato
+      {
+        sourceId: 2,
+        pitch: 64,
+        startPosition: 8 / 16,
+        endPosition: 9 / 16,
+        tieFromPrevious: false,
+        tieToNext: true,
+      },
+    ],
+  };
+
+  const { lanes, measureSlots } = prepareMeasureVoices(measure, "treble", 4, 4);
+  assert.equal(measureSlots, 16);
+  assert.equal(lanes.length, 1);
+  assert.deepEqual(
+    lanes[0].events.map((event) => ({
+      start: event.startSlot,
+      end: event.endSlot,
+      soundingEnd: event.soundingEndSlot,
+      staccato: event.isStaccato,
+    })),
+    [
+      { start: 0, end: 4, soundingEnd: 1, staccato: true },
+      { start: 4, end: 8, soundingEnd: 7, staccato: false },
+      { start: 8, end: 16, soundingEnd: 9, staccato: false },
+    ],
+  );
+
+  // Direct call with overflowing soundingEndSlot clamps cleanly to measureSlots
+  const directEvents = [
+    {
+      startSlot: 12,
+      endSlot: 20,
+      soundingEndSlot: 20,
+      pitches: [67],
+      fragments: [],
+      isStaccato: false,
+    },
+  ];
+  applyNominalMetricDurations(directEvents, 16);
+  assert.equal(directEvents[0].soundingEndSlot, 16);
+  assert.equal(directEvents[0].endSlot, 16);
+  assert.equal(directEvents[0].isStaccato, false);
+});
+
 void test("notation rhythm scales with denominator and supports triplets", () => {
   const markers: BeatMarker[] = [
     { id: "bar-0", time: 0, type: "bar" },
@@ -587,4 +993,7 @@ void test("half- and quarter-speed playback scale time and note lengths together
   assert.equal(getScaledNoteDuration(2, 0.5), 4);
   assert.equal(getPlaybackTimeStep(1, 0.25), 0.25);
   assert.equal(getScaledNoteDuration(2, 0.25), 8);
+  assert.equal(clampFrameDeltaSeconds(5.0), 0.1);
+  assert.equal(clampFrameDeltaSeconds(-0.5), 0);
+  assert.equal(clampFrameDeltaSeconds(0.016), 0.016);
 });

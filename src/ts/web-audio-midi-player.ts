@@ -1,3 +1,11 @@
+export function clampFrameDeltaSeconds(
+  elapsedSeconds: number,
+  maxDeltaSeconds = 0.1,
+): number {
+  if (!Number.isFinite(elapsedSeconds) || elapsedSeconds <= 0) return 0;
+  return Math.min(maxDeltaSeconds, elapsedSeconds);
+}
+
 export function getPlaybackTimeStep(
   elapsedSeconds: number,
   playbackRate: number,
@@ -60,7 +68,8 @@ export class WebAudioMidiPlayer {
     maxDurationSec = 3,
   ): void {
     const ctx = this.ensureContext();
-    const now = ctx.currentTime + Math.max(0, delaySec);
+    const safeDelay = Number.isFinite(delaySec) ? Math.max(0, delaySec) : 0;
+    const now = ctx.currentTime + safeDelay;
     const dur = Math.min(maxDurationSec, Math.max(0.06, duration));
     const gainVal = (velocity / 127) * 0.16;
 
@@ -100,10 +109,11 @@ export class WebAudioMidiPlayer {
   /**
    * Joue un clic de métronome (aigu pour début de mesure, médium pour un temps)
    */
-  playMetronomeClick(isBarStart: boolean): void {
+  playMetronomeClick(isBarStart: boolean, delaySec = 0): void {
     if (!this.metronomeEnabled) return;
     const ctx = this.ensureContext();
-    const now = ctx.currentTime;
+    const safeDelay = Number.isFinite(delaySec) ? Math.max(0, delaySec) : 0;
+    const now = ctx.currentTime + safeDelay;
 
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();

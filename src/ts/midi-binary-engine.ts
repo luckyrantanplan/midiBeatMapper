@@ -41,11 +41,16 @@ interface EncodedMidiEvent {
 }
 
 export const MidiBinaryEngine = {
-  readVarLen(view: DataView, offsetObj: MidiOffset): number {
+  readVarLen(
+    view: DataView,
+    offsetObj: MidiOffset,
+    maxPos: number = view.byteLength,
+  ): number {
+    const limit = Math.min(maxPos, view.byteLength);
     let value = 0;
-    let byte;
+    let byte = 0;
     do {
-      if (offsetObj.pos >= view.byteLength) break;
+      if (offsetObj.pos >= limit) break;
       byte = view.getUint8(offsetObj.pos++);
       value = (value << 7) | (byte & 0x7f);
     } while (byte & 0x80);
@@ -70,6 +75,9 @@ export const MidiBinaryEngine = {
     const offset = { pos: 0 };
 
     // Lecture Header "MThd"
+    if (view.byteLength < 14) {
+      throw new Error("En-tête MIDI invalide (fichier trop court).");
+    }
     const headerChunk = String.fromCharCode(
       view.getUint8(0),
       view.getUint8(1),
@@ -80,6 +88,9 @@ export const MidiBinaryEngine = {
       throw new Error("En-tête MIDI invalide (MThd manquant).");
     }
     const headerLen = view.getUint32(4);
+    if (headerLen < 6 || 8 + headerLen > view.byteLength) {
+      throw new Error("En-tête MIDI invalide (longueur incorrecte).");
+    }
     const numTracks = view.getUint16(10);
     const timeDivision = view.getUint16(12);
     offset.pos = 8 + headerLen;
@@ -122,12 +133,16 @@ export const MidiBinaryEngine = {
       const trackEvents: RawTrackEvent[] = [];
 
       while (offset.pos < trackEnd) {
-        const delta = this.readVarLen(view, offset);
+        const delta = this.readVarLen(view, offset, trackEnd);
         currentTick += delta;
         if (offset.pos >= trackEnd) break;
 
         let statusByte = view.getUint8(offset.pos);
         if (statusByte < 0x80) {
+          if (runningStatus === 0) {
+            offset.pos++;
+            continue;
+          }
           statusByte = runningStatus;
         } else {
           offset.pos++;
@@ -138,8 +153,9 @@ export const MidiBinaryEngine = {
 
         if (statusByte === 0xff) {
           // Meta Event
+          if (offset.pos >= trackEnd) break;
           const metaType = view.getUint8(offset.pos++);
-          const metaLen = this.readVarLen(view, offset);
+          const metaLen = this.readVarLen(view, offset, trackEnd);
           const metaData = [];
           for (let i = 0; i < metaLen && offset.pos < trackEnd; i++) {
             metaData.push(view.getUint8(offset.pos++));
@@ -168,15 +184,20 @@ export const MidiBinaryEngine = {
           }
         } else if (statusByte === 0xf0 || statusByte === 0xf7) {
           // SysEx
-          const sysLen = this.readVarLen(view, offset);
-          offset.pos += sysLen;
+          const sysLen = this.readVarLen(view, offset, trackEnd);
+          offset.pos = Math.min(trackEnd, offset.pos + sysLen);
+        } else if (statusByte >= 0xf0) {
+          // System Common / Realtime non supporté : ignorer sans déborder
+          continue;
         } else {
           // MIDI Channel Event
           const eventType = statusByte & 0xf0;
           const channel = statusByte & 0x0f;
+          if (offset.pos >= trackEnd) break;
           const param1 = view.getUint8(offset.pos++);
-          let param2 = null;
+          let param2: number | null = null;
           if (eventType !== 0xc0 && eventType !== 0xd0) {
+            if (offset.pos >= trackEnd) break;
             param2 = view.getUint8(offset.pos++);
           }
           trackEvents.push({
@@ -356,7 +377,7 @@ export const MidiBinaryEngine = {
     for (let i = 0; i < sortedMarkers.length - 1; i++) {
       const t0 = sortedMarkers[i].time;
       const t1 = sortedMarkers[i + 1].time;
-      const dt = Math.max(0.05, t1 - t0);
+      const dt = Math.max(0.001, t1 - t0);
       const tick = i * PPQ;
 
       if (sortedMarkers[i].type === "bar") {

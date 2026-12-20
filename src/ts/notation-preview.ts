@@ -225,7 +225,7 @@ export function buildNotationPreviewData(
   };
 }
 
-interface ChordEvent {
+export interface ChordEvent {
   startSlot: number;
   endSlot: number;
   /** Original sounding gate length in grid slots (before metric expansion) */
@@ -235,7 +235,7 @@ interface ChordEvent {
   isStaccato: boolean;
 }
 
-interface VoiceLane {
+export interface VoiceLane {
   endSlot: number;
   events: ChordEvent[];
 }
@@ -399,7 +399,7 @@ function createStaveNote(
   return note;
 }
 
-function groupMeasureEvents(
+export function groupMeasureEvents(
   measure: NotationMeasure,
   staff: "treble" | "bass",
   gridStep: number,
@@ -449,7 +449,7 @@ function groupMeasureEvents(
  * If the actual sounding gate length is significantly shorter than the nominal duration
  * (and the note is not tied into the next measure), mark it as staccato (note piquée).
  */
-function applyNominalMetricDurations(
+export function applyNominalMetricDurations(
   events: ChordEvent[],
   measureSlots: number,
 ): void {
@@ -461,12 +461,17 @@ function applyNominalMetricDurations(
       measureSlots,
       Math.max(event.startSlot + 1, nextStart),
     );
-    const soundingSlots = Math.max(1, event.soundingEndSlot - event.startSlot);
+    const boundedSoundingEnd = Math.max(
+      event.startSlot + 1,
+      Math.min(measureSlots, event.soundingEndSlot),
+    );
+    const soundingSlots = boundedSoundingEnd - event.startSlot;
     const nominalSlots = Math.max(1, nominalEnd - event.startSlot);
     const isTied = event.fragments.some(
       (f) => f.tieToNext || f.tieFromPrevious,
     );
 
+    event.soundingEndSlot = boundedSoundingEnd;
     event.isStaccato =
       !isTied &&
       nominalSlots > soundingSlots &&
@@ -475,7 +480,7 @@ function applyNominalMetricDurations(
   }
 }
 
-function assignVoices(events: ChordEvent[]): VoiceLane[] {
+export function assignVoices(events: ChordEvent[]): VoiceLane[] {
   const lanes: VoiceLane[] = [{ endSlot: 0, events: [] }];
 
   for (const event of events) {
@@ -575,6 +580,26 @@ function tripletBaseDuration(
   return String(noteDenominator);
 }
 
+export function prepareMeasureVoices(
+  measure: NotationMeasure,
+  staff: "treble" | "bass",
+  denominator: number,
+  subdivisionsPerBeat: number,
+): { lanes: VoiceLane[]; measureSlots: number } {
+  const gridStep = 1 / (denominator * subdivisionsPerBeat);
+  const measureSlots = Math.max(
+    1,
+    Math.round((measure.endPosition - measure.startPosition) / gridStep),
+  );
+  const events = groupMeasureEvents(measure, staff, gridStep, measureSlots);
+  if (events.length === 0) return { lanes: [], measureSlots };
+  const lanes = assignVoices(events);
+  for (const lane of lanes) {
+    applyNominalMetricDurations(lane.events, measureSlots);
+  }
+  return { lanes, measureSlots };
+}
+
 function renderMeasureVoices(
   context: ReturnType<Renderer["getContext"]>,
   stave: Stave,
@@ -584,15 +609,14 @@ function renderMeasureVoices(
   tieStarts: Map<string, RenderedFragment>,
   tiePairs: [StaveNote, StaveNote, number, number][],
 ): void {
-  const gridStep = 1 / (data.denominator * data.subdivisionsPerBeat);
-  const measureSlots = Math.max(
-    1,
-    Math.round((measure.endPosition - measure.startPosition) / gridStep),
+  const { lanes, measureSlots } = prepareMeasureVoices(
+    measure,
+    staff,
+    data.denominator,
+    data.subdivisionsPerBeat,
   );
-  const events = groupMeasureEvents(measure, staff, gridStep, measureSlots);
-  if (events.length === 0) return;
+  if (lanes.length === 0) return;
 
-  const lanes = assignVoices(events);
   const isTriplet = [3, 6, 12].includes(data.subdivisionsPerBeat);
   const voices: Voice[] = [];
   const fifths = data.keyFifths;
@@ -600,17 +624,17 @@ function renderMeasureVoices(
   const measureAccidentals = new Map<string, "#" | "b" | "">();
 
   lanes.forEach((lane, laneIndex) => {
-    applyNominalMetricDurations(lane.events, measureSlots);
-
     const voice = new Voice({
       numBeats: measure.numerator,
       beatValue: data.denominator,
     }).setStrict(false);
     const tickables: StaveNote[] = [];
     let slot = 0;
+    let totalLaneSlots = 0;
 
     const appendRest = (restSlots: number): void => {
       if (laneIndex > 0 && restSlots <= 1) return;
+      totalLaneSlots += restSlots;
       if (isTriplet) {
         for (let index = 0; index < restSlots; index++) {
           tickables.push(
@@ -647,6 +671,7 @@ function renderMeasureVoices(
     for (const event of lane.events) {
       if (event.startSlot > slot) appendRest(event.startSlot - slot);
       const segmentSlots = Math.max(1, event.endSlot - event.startSlot);
+      totalLaneSlots += segmentSlots;
       const noteIndexes = isTriplet
         ? Array.from({ length: segmentSlots }, () => ({
             duration: tripletBaseDuration(
@@ -722,6 +747,11 @@ function renderMeasureVoices(
     if (tickables.length === 0) return;
     if (isTriplet) {
       tuplets.push(...addTuplets(tickables));
+    }
+    if (laneIndex === 0 && totalLaneSlots !== measureSlots) {
+      console.warn(
+        `Notation preview primary voice has ${String(totalLaneSlots)} slots, expected ${String(measureSlots)} (${staff}).`,
+      );
     }
     voice.addTickables(tickables).setStave(stave);
     voices.push(voice);
