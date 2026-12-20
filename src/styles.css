@@ -29,3 +29,34 @@ body {
 .tool-bar-active {
   box-shadow: 0 0 12px rgba(245, 158, 11, 0.35);
 }
+.notation-preview {
+  position: absolute;
+  top: 0.75rem;
+  right: 1rem;
+  z-index: 20;
+  width: min(520px, calc(100vw - 5rem));
+  overflow: hidden;
+  border: 1px solid #3b4250;
+  border-radius: 0.75rem;
+  background: rgba(18, 19, 22, 0.96);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+.notation-preview-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.45rem 0.7rem 0;
+  color: #e2e8f0;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+.notation-preview-hint {
+  color: #94a3b8;
+  font-weight: 400;
+}
+#notationPreviewCanvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}

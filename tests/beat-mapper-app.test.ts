@@ -8,6 +8,18 @@ import {
   translateAfterRightEdge,
   translateSelectedMarkersAndSuffix,
 } from "../src/ts/beat-mapper-app.ts";
+import { EditHistory } from "../src/ts/edit-history.ts";
+import {
+  getNotationWindow,
+  inferKeySignature,
+  quantizeNoteOnsets,
+  staffForPianoPitch,
+  timeToBeatPosition,
+} from "../src/ts/music-theory.ts";
+import {
+  getPlaybackTimeStep,
+  getScaledNoteDuration,
+} from "../src/ts/web-audio-midi-player.ts";
 import type { BeatMarker } from "../src/ts/types.ts";
 
 type TestMarker = Pick<BeatMarker, "id" | "time"> &
@@ -26,13 +38,25 @@ function createApp(
     Object.create(BeatMapperApp.prototype) as BeatMapperApp,
     {
       markers: typedMarkers,
+      history: new EditHistory(100),
+      markerDragBefore: null,
       selectedMarkerIds: new Set(selectedIds),
       selectedMarkerId: null,
       draggingMarkerId: null,
       markerDragState: null,
+      player: {
+        scheduleResetCount: 0,
+        resetSchedule() {
+          this.scheduleResetCount += 1;
+        },
+      },
       pixelsPerSecond: 100,
       snapTimeToNearestNote: (time: number) => time,
       statsUpdateCount: 0,
+      toastMessages: [] as string[],
+      showToast(message: string) {
+        this.toastMessages.push(message);
+      },
       updateStats() {
         this.statsUpdateCount += 1;
       },
@@ -274,4 +298,156 @@ void test("beat/bar marker drags outside Selection mode remain individual", () =
     app.markers.map((marker) => marker.time),
     [0, 1.5, 2],
   );
+});
+
+void test("one marker drag creates one undo step and restores its original position", () => {
+  const app = createApp([
+    { id: "first", time: 0 },
+    { id: "dragged", time: 1 },
+    { id: "last", time: 2 },
+  ]);
+  app.beginMarkerDrag("dragged", "individual", 100);
+  app.moveMarkerTo(1.4);
+  app.moveMarkerTo(1.6);
+  app.commitMarkerDragHistory();
+
+  assert.equal(app.history.size, 1);
+  assert.deepEqual(
+    app.markers.map((marker) => marker.time),
+    [0, 1.6, 2],
+  );
+  app.undoEdit();
+  assert.deepEqual(
+    app.markers.map((marker) => marker.time),
+    [0, 1, 2],
+  );
+  assert.equal(app.history.size, 0);
+});
+
+void test("marker additions and deletions can both be undone", () => {
+  const app = createApp([]);
+  app.addMarker(1, "bar");
+  assert.equal(app.markers.length, 1);
+  app.undoEdit();
+  assert.equal(app.markers.length, 0);
+
+  app.addMarker(2, "beat");
+  const markerId = app.markers[0].id;
+  app.deleteMarker(markerId);
+  assert.equal(app.markers.length, 0);
+  app.undoEdit();
+  assert.deepEqual(
+    app.markers.map((marker) => ({ time: marker.time, type: marker.type })),
+    [{ time: 2, type: "beat" }],
+  );
+});
+
+void test("undo history discards the oldest snapshot at its configured limit", () => {
+  const history = new EditHistory<number>(2);
+  history.push(1);
+  history.push(2);
+  history.push(3);
+
+  assert.equal(history.size, 2);
+  assert.equal(history.undo(), 3);
+  assert.equal(history.undo(), 2);
+  assert.equal(history.undo(), null);
+});
+
+void test("quantization uses beat-map interpolation and preserves note duration", () => {
+  const markers: BeatMarker[] = [
+    { id: "bar", time: 0, type: "bar" },
+    { id: "beat-1", time: 0.5, type: "beat" },
+    { id: "beat-2", time: 1.5, type: "beat" },
+  ];
+  const note = {
+    pitch: 60,
+    velocity: 90,
+    channel: 0,
+    track: 1,
+    startTime: 0.4,
+    endTime: 0.7,
+    duration: 0.3,
+  };
+  const quantized = quantizeNoteOnsets([note], markers, 4);
+
+  assert.ok(quantized);
+  assert.equal(quantized[0].startTime, 0.375);
+  assert.equal(quantized[0].endTime, 0.675);
+  assert.equal(quantized[0].duration, note.duration);
+  assert.equal(quantized[0].pitch, note.pitch);
+  assert.equal(note.startTime, 0.4);
+  assert.equal(timeToBeatPosition(markers, 0.375), 0.75);
+});
+
+void test("triplet quantization snaps to thirds of the beat and rejects missing grids", () => {
+  const markers: BeatMarker[] = [
+    { id: "bar", time: 0, type: "bar" },
+    { id: "beat", time: 0.6, type: "beat" },
+  ];
+  const note = {
+    pitch: 64,
+    velocity: 80,
+    channel: 0,
+    track: 0,
+    startTime: 0.29,
+    endTime: 0.49,
+    duration: 0.2,
+  };
+  const triplet = quantizeNoteOnsets([note], markers, 3);
+
+  assert.ok(triplet);
+  assert.equal(triplet[0].startTime, 0.2);
+  assert.equal(quantizeNoteOnsets([note], [], 3), null);
+  assert.equal(
+    quantizeNoteOnsets(
+      [note],
+      [
+        { id: "same-1", time: 0, type: "bar" },
+        { id: "same-2", time: 0, type: "beat" },
+      ],
+      3,
+    ),
+    null,
+  );
+});
+
+void test("notation window contains the cursor measure and its following measure", () => {
+  const markers: BeatMarker[] = [
+    { id: "bar-1", time: 0, type: "bar" },
+    { id: "bar-2", time: 3, type: "bar" },
+    { id: "bar-3", time: 5.5, type: "bar" },
+    { id: "bar-4", time: 8, type: "bar" },
+  ];
+
+  assert.deepEqual(getNotationWindow(markers, 4), {
+    startTime: 3,
+    endTime: 8,
+  });
+  assert.deepEqual(getNotationWindow(markers, 0), {
+    startTime: 0,
+    endTime: 5.5,
+  });
+});
+
+void test("piano grand staff assigns middle C and higher to treble, lower to bass", () => {
+  assert.equal(staffForPianoPitch(59), "bass");
+  assert.equal(staffForPianoPitch(60), "treble");
+  assert.equal(staffForPianoPitch(84), "treble");
+});
+
+void test("key signature inference recognizes a D major pitch distribution", () => {
+  const pitches = [62, 64, 66, 67, 69, 71, 73, 74, 76, 78, 79, 81, 83, 85];
+  assert.deepEqual(inferKeySignature(pitches), {
+    tonic: "D",
+    mode: "major",
+    fifths: 2,
+  });
+});
+
+void test("half- and quarter-speed playback scale time and note lengths together", () => {
+  assert.equal(getPlaybackTimeStep(1, 0.5), 0.5);
+  assert.equal(getScaledNoteDuration(2, 0.5), 4);
+  assert.equal(getPlaybackTimeStep(1, 0.25), 0.25);
+  assert.equal(getScaledNoteDuration(2, 0.25), 8);
 });

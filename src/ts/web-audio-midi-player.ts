@@ -1,8 +1,29 @@
+export function getPlaybackTimeStep(
+  elapsedSeconds: number,
+  playbackRate: number,
+): number {
+  if (!Number.isFinite(playbackRate) || playbackRate <= 0) {
+    throw new RangeError("Playback rate must be a positive finite number.");
+  }
+  return elapsedSeconds * playbackRate;
+}
+
+export function getScaledNoteDuration(
+  duration: number,
+  playbackRate: number,
+): number {
+  if (!Number.isFinite(playbackRate) || playbackRate <= 0) {
+    throw new RangeError("Playback rate must be a positive finite number.");
+  }
+  return duration / playbackRate;
+}
+
 export class WebAudioMidiPlayer {
   ctx: AudioContext | null = null;
   isPlaying = false;
   metronomeEnabled = true;
   playbackPosition = 0;
+  playbackRate = 1;
   lastFrameTime = 0;
   scheduledNotes = new Set<number>();
   lastTriggeredMarkerIdx = -1;
@@ -36,10 +57,11 @@ export class WebAudioMidiPlayer {
     velocity: number,
     duration: number,
     delaySec = 0,
+    maxDurationSec = 3,
   ): void {
     const ctx = this.ensureContext();
     const now = ctx.currentTime + Math.max(0, delaySec);
-    const dur = Math.min(3.0, Math.max(0.06, duration));
+    const dur = Math.min(maxDurationSec, Math.max(0.06, duration));
     const gainVal = (velocity / 127) * 0.16;
 
     const osc = ctx.createOscillator();

@@ -140,6 +140,19 @@
           <span id="labelPlayPause">Lecture</span>
         </button>
 
+        <label class="flex items-center gap-1 text-[11px] text-slate-400">
+          Vitesse
+          <select
+            id="selectPlaybackRate"
+            class="rounded-md border border-daw-border bg-daw-panel px-1.5 py-1 text-xs text-slate-200"
+            aria-label="Vitesse de lecture"
+          >
+            <option value="1">1×</option>
+            <option value="0.5">1/2</option>
+            <option value="0.25">1/4</option>
+          </select>
+        </label>
+
         <!-- Affichage Temps / Mesure -->
         <div
           class="px-3 py-1 bg-daw-panel rounded-lg border border-daw-border font-mono text-xs flex items-center gap-3 mx-1"
@@ -311,6 +324,36 @@
       <!-- Actions rapides sur les marqueurs & Zoom -->
       <div class="flex items-center gap-2">
         <button
+          id="btnUndo"
+          class="px-2.5 py-1 rounded-md bg-daw-panel hover:bg-slate-700 border border-daw-border text-xs text-slate-300 transition"
+          title="Annuler la dernière modification (Ctrl+Z / Cmd+Z)"
+        >
+          Annuler
+        </button>
+        <div class="flex items-center gap-1.5 text-xs text-slate-300">
+          <label for="selectQuantizeGrid">Quantifier</label>
+          <select
+            id="selectQuantizeGrid"
+            class="rounded-md border border-daw-border bg-daw-bg px-1.5 py-1 text-xs text-slate-200"
+            aria-label="Précision de quantification"
+          >
+            <option value="1">1/4</option>
+            <option value="2">1/8</option>
+            <option value="3">1/8 T</option>
+            <option value="4" selected>1/16</option>
+            <option value="6">1/16 T</option>
+            <option value="8">1/32</option>
+            <option value="12">1/32 T</option>
+          </select>
+          <button
+            id="btnQuantize"
+            class="px-2.5 py-1 rounded-md bg-violet-600/25 hover:bg-violet-600/40 border border-violet-500/50 text-xs text-violet-200 transition"
+            title="Aligner les attaques de notes sur la grille et conserver leur durée"
+          >
+            Appliquer
+          </button>
+        </div>
+        <button
           id="btnAutoFromMidi"
           class="px-2.5 py-1 rounded-md bg-daw-panel hover:bg-slate-700 border border-daw-border text-xs text-slate-300 transition"
           title="Reconstruire la grille depuis la piste de tempo d'origine du fichier MIDI"
@@ -370,6 +413,23 @@
         id="pianoRollCanvas"
         class="block w-full h-full cursor-crosshair"
       ></canvas>
+
+      <aside
+        id="notationPreviewPanel"
+        class="notation-preview hidden"
+        aria-label="Aperçu de notation musicale"
+      >
+        <div class="notation-preview-heading">
+          <span>Aperçu piano (sol / fa)</span>
+          <span class="notation-preview-hint">2 mesures sous le curseur</span>
+        </div>
+        <canvas
+          id="notationPreviewCanvas"
+          width="520"
+          height="300"
+          aria-label="Notes sur portée de piano et tonalité détectée"
+        ></canvas>
+      </aside>
 
       <!-- Zone de Drop (Overlay au survol d'un fichier) -->
       <div
