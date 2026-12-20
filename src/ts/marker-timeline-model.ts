@@ -372,6 +372,107 @@ export class MarkerTimelineModel {
     this.callbacks.onMarkersChanged();
   }
 
+  deleteSelectedMarkers(): number {
+    const idsToDelete = new Set(this.selectedMarkerIds);
+    if (idsToDelete.size === 0 && this.selectedMarkerId !== null) {
+      idsToDelete.add(this.selectedMarkerId);
+    }
+    if (idsToDelete.size === 0) return 0;
+
+    const remaining = this.markers.filter((m) => !idsToDelete.has(m.id));
+    const deletedCount = this.markers.length - remaining.length;
+    if (deletedCount === 0) return 0;
+
+    this.recordUndoSnapshot();
+    this.markers = remaining;
+    this.clearSelection();
+    if (this.hoveredMarkerId !== null && idsToDelete.has(this.hoveredMarkerId)) {
+      this.hoveredMarkerId = null;
+    }
+    this.callbacks.onMarkersChanged();
+    return deletedCount;
+  }
+
+  nudgeSelectedMarkers(deltaSeconds: number): boolean {
+    if (!Number.isFinite(deltaSeconds) || deltaSeconds === 0) return false;
+    const idsToMove = new Set(this.selectedMarkerIds);
+    if (idsToMove.size === 0 && this.selectedMarkerId !== null) {
+      idsToMove.add(this.selectedMarkerId);
+    }
+    if (idsToMove.size === 0) return false;
+
+    const before = this.captureEditSnapshot();
+    for (const marker of this.markers) {
+      if (idsToMove.has(marker.id)) {
+        marker.time = Math.max(0, Number((marker.time + deltaSeconds).toFixed(4)));
+      }
+    }
+    this.sortMarkers();
+    if (editSnapshotsEqual(before, this.captureEditSnapshot())) {
+      return false;
+    }
+    this.recordUndoSnapshot(before);
+    this.callbacks.onMarkersChanged();
+    return true;
+  }
+
+  subdivideRange(
+    beatsCount: number,
+    fallbackTimeSec: number,
+  ): boolean {
+    if (!Number.isInteger(beatsCount) || beatsCount < 2 || beatsCount > 16) {
+      return false;
+    }
+    let leftTime: number | null = null;
+    let rightTime: number | null = null;
+
+    const selectedEdges = this.getSelectedTimeEdges();
+    if (selectedEdges && selectedEdges.rightTime > selectedEdges.leftTime) {
+      leftTime = selectedEdges.leftTime;
+      rightTime = selectedEdges.rightTime;
+    } else {
+      const bars = this.markers
+        .filter((marker) => marker.type === "bar")
+        .sort((a, b) => a.time - b.time);
+      for (let i = 0; i < bars.length - 1; i++) {
+        if (
+          bars[i].time <= fallbackTimeSec &&
+          fallbackTimeSec <= bars[i + 1].time &&
+          bars[i + 1].time > bars[i].time
+        ) {
+          leftTime = bars[i].time;
+          rightTime = bars[i + 1].time;
+          break;
+        }
+      }
+    }
+
+    if (leftTime === null || rightTime === null || rightTime <= leftTime) {
+      return false;
+    }
+
+    const startTime = leftTime;
+    const endTime = rightTime;
+    this.recordUndoSnapshot();
+    const preserved = this.markers.filter(
+      (marker) => marker.time <= startTime || marker.time >= endTime,
+    );
+    const step = (endTime - startTime) / beatsCount;
+    const inserted: BeatMarker[] = [];
+    for (let i = 1; i < beatsCount; i++) {
+      inserted.push({
+        id: this.allocateMarkerId(),
+        time: Number((startTime + i * step).toFixed(4)),
+        type: "beat",
+      });
+    }
+    this.markers = [...preserved, ...inserted];
+    this.sortMarkers();
+    this.selectRange(startTime, endTime);
+    this.callbacks.onMarkersChanged();
+    return true;
+  }
+
   captureEditSnapshot(): EditSnapshot {
     const midiData = this.callbacks.getMidiData();
     return {
@@ -406,13 +507,7 @@ export class MarkerTimelineModel {
     this.markerDragBefore = null;
   }
 
-  undoEdit(): boolean {
-    this.commitMarkerDragHistory();
-    this.draggingMarkerId = null;
-    this.markerDragState = null;
-    const snapshot = this.history.undo();
-    if (!snapshot) return false;
-
+  private applySnapshot(snapshot: EditSnapshot): void {
     this.markers = snapshot.markers.map((marker) => ({ ...marker }));
     const midiData = this.callbacks.getMidiData();
     if (midiData) {
@@ -432,6 +527,27 @@ export class MarkerTimelineModel {
     this.markerSelectionDrag = null;
     this.callbacks.onUndoApplied();
     this.callbacks.onMarkersChanged();
+  }
+
+  undoEdit(): boolean {
+    this.commitMarkerDragHistory();
+    this.draggingMarkerId = null;
+    this.markerDragState = null;
+    const current = this.captureEditSnapshot();
+    const snapshot = this.history.undo(current);
+    if (!snapshot) return false;
+    this.applySnapshot(snapshot);
+    return true;
+  }
+
+  redoEdit(): boolean {
+    this.commitMarkerDragHistory();
+    this.draggingMarkerId = null;
+    this.markerDragState = null;
+    const current = this.captureEditSnapshot();
+    const snapshot = this.history.redo(current);
+    if (!snapshot) return false;
+    this.applySnapshot(snapshot);
     return true;
   }
 

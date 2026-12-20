@@ -1,3 +1,5 @@
+import type { BeatMarker } from "./types.ts";
+
 export function clampFrameDeltaSeconds(
   elapsedSeconds: number,
   maxDeltaSeconds = 0.1,
@@ -30,11 +32,13 @@ export class WebAudioMidiPlayer {
   ctx: AudioContext | null = null;
   isPlaying = false;
   metronomeEnabled = true;
+  metronomeVolume = 1;
+  notesMuted = false;
   playbackPosition = 0;
   playbackRate = 1;
   lastFrameTime = 0;
   scheduledNotes = new Set<number>();
-  lastTriggeredMarkerIdx = -1;
+  triggeredMarkerIds = new Set<BeatMarker["id"]>();
 
   ensureContext(): AudioContext {
     if (!this.ctx) {
@@ -67,6 +71,7 @@ export class WebAudioMidiPlayer {
     delaySec = 0,
     maxDurationSec = 3,
   ): void {
+    if (this.notesMuted) return;
     const ctx = this.ensureContext();
     const safeDelay = Number.isFinite(delaySec) ? Math.max(0, delaySec) : 0;
     const now = ctx.currentTime + safeDelay;
@@ -125,7 +130,10 @@ export class WebAudioMidiPlayer {
       now + 0.045,
     );
 
-    gain.gain.setValueAtTime(isBarStart ? 0.32 : 0.18, now);
+    gain.gain.setValueAtTime(
+      (isBarStart ? 0.32 : 0.18) * Math.max(0, Math.min(1.5, this.metronomeVolume)),
+      now,
+    );
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
 
     osc.connect(gain);
@@ -137,6 +145,6 @@ export class WebAudioMidiPlayer {
 
   resetSchedule(): void {
     this.scheduledNotes.clear();
-    this.lastTriggeredMarkerIdx = -1;
+    this.triggeredMarkerIds.clear();
   }
 }

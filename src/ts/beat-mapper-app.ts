@@ -1,134 +1,99 @@
+import { CanvasInteractionController } from "./canvas-interaction-controller.ts";
 import { createDemoRubatoMidi } from "./demo-rubato-midi.ts";
 import { MarkerTimelineModel } from "./marker-timeline-model.ts";
 import { MidiBinaryEngine } from "./midi-binary-engine.ts";
-import { quantizeNoteOnsets } from "./music-theory.ts";
+import { getNotationWindow, quantizeNoteOnsets } from "./music-theory.ts";
 import { NotationPreviewController } from "./notation-preview-controller.ts";
 import { PianoRollRenderer } from "./piano-roll-renderer.ts";
 import { PlaybackController } from "./playback-controller.ts";
 import { WebAudioMidiPlayer } from "./web-audio-midi-player.ts";
-import type {
-  ActiveTool,
-  BeatMarker,
-  MarkerDragState,
-  MarkerType,
-  MidiData,
-} from "./types.ts";
+import type { ActiveTool, MarkerType, MidiData } from "./types.ts";
 
-interface ElementIdMap {
-  pianoRollCanvas: HTMLCanvasElement;
-  toastContainer: HTMLElement;
-  fileNameDisplay: HTMLElement;
-  zoomXSlider: HTMLInputElement;
-  zoomYSlider: HTMLInputElement;
-  chkSnapNotes: HTMLInputElement;
-  statBars: HTMLElement;
-  statBeats: HTMLElement;
-  statBpm: HTMLElement;
-  iconPlay: HTMLElement;
-  iconPause: HTMLElement;
-  labelPlayPause: HTMLElement;
-  midiFileInput: HTMLInputElement;
-  dropOverlay: HTMLElement;
-  btnLoadDemo: HTMLElement;
-  btnPlayPause: HTMLElement;
-  btnStop: HTMLElement;
-  btnExportMidi: HTMLElement;
-  btnUndo: HTMLElement;
-  btnMetronome: HTMLElement;
-  btnTap: HTMLElement;
-  toolSelect: HTMLElement;
-  toolBeat: HTMLElement;
-  toolBar: HTMLElement;
-  btnAutoFromMidi: HTMLElement;
-  btnClearMarkers: HTMLElement;
-  btnFitMidi: HTMLElement;
-  cursorTooltip: HTMLElement;
-  workspaceContainer: HTMLElement;
-  timeDisplay: HTMLElement;
-  barBeatDisplay: HTMLElement;
-  selectPlaybackRate: HTMLSelectElement;
-  selectQuantizeGrid: HTMLSelectElement;
-  btnQuantize: HTMLElement;
-  notationPreviewPanel: HTMLElement;
-  notationPreviewScore: HTMLDivElement;
-  notationPreviewKey: HTMLElement;
-  selectNotationDenominator: HTMLSelectElement;
-}
-
-type DomCache = {
-  [K in keyof ElementIdMap]: ElementIdMap[K];
-};
-
-function getById<K extends keyof ElementIdMap>(id: K): ElementIdMap[K] {
+function requiredEl<T extends HTMLElement = HTMLElement>(
+  id: string,
+  expectedType?: new () => T,
+): T {
   const element = document.getElementById(id);
   if (!element) throw new Error(`Required page element "${id}" was not found.`);
-  return element as ElementIdMap[K];
+  if (expectedType && !(element instanceof expectedType)) {
+    throw new Error(`Page element "${id}" has an unexpected element type.`);
+  }
+  return element as T;
 }
 
-function queryDomElements(): DomCache {
-  return {
-    pianoRollCanvas: getById("pianoRollCanvas"),
-    toastContainer: getById("toastContainer"),
-    fileNameDisplay: getById("fileNameDisplay"),
-    zoomXSlider: getById("zoomXSlider"),
-    zoomYSlider: getById("zoomYSlider"),
-    chkSnapNotes: getById("chkSnapNotes"),
-    statBars: getById("statBars"),
-    statBeats: getById("statBeats"),
-    statBpm: getById("statBpm"),
-    iconPlay: getById("iconPlay"),
-    iconPause: getById("iconPause"),
-    labelPlayPause: getById("labelPlayPause"),
-    midiFileInput: getById("midiFileInput"),
-    dropOverlay: getById("dropOverlay"),
-    btnLoadDemo: getById("btnLoadDemo"),
-    btnPlayPause: getById("btnPlayPause"),
-    btnStop: getById("btnStop"),
-    btnExportMidi: getById("btnExportMidi"),
-    btnUndo: getById("btnUndo"),
-    btnMetronome: getById("btnMetronome"),
-    btnTap: getById("btnTap"),
-    toolSelect: getById("toolSelect"),
-    toolBeat: getById("toolBeat"),
-    toolBar: getById("toolBar"),
-    btnAutoFromMidi: getById("btnAutoFromMidi"),
-    btnClearMarkers: getById("btnClearMarkers"),
-    btnFitMidi: getById("btnFitMidi"),
-    cursorTooltip: getById("cursorTooltip"),
-    workspaceContainer: getById("workspaceContainer"),
-    timeDisplay: getById("timeDisplay"),
-    barBeatDisplay: getById("barBeatDisplay"),
-    selectPlaybackRate: getById("selectPlaybackRate"),
-    selectQuantizeGrid: getById("selectQuantizeGrid"),
-    btnQuantize: getById("btnQuantize"),
-    notationPreviewPanel: getById("notationPreviewPanel"),
-    notationPreviewScore: getById("notationPreviewScore"),
-    notationPreviewKey: getById("notationPreviewKey"),
-    selectNotationDenominator: getById("selectNotationDenominator"),
-  };
-}
+const TOOL_BUTTON_ACTIVE_CLASS: Record<ActiveTool, string> = {
+  select:
+    "tool-btn px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 border border-slate-500 bg-slate-700/60 text-white transition",
+  beat: "tool-btn px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 border border-blue-500 bg-blue-600/20 text-blue-300 tool-btn-active transition",
+  bar: "tool-btn px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 border border-amber-500 bg-amber-500/20 text-amber-300 tool-bar-active transition",
+};
+const TOOL_BUTTON_IDLE_CLASS =
+  "tool-btn px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 border border-transparent text-slate-300 hover:bg-daw-panel transition";
 
 export class BeatMapperApp {
-  readonly dom: DomCache;
+  readonly dom;
   readonly player: WebAudioMidiPlayer;
   readonly renderer: PianoRollRenderer;
   readonly notationPreview: NotationPreviewController;
   readonly playback: PlaybackController;
   readonly timeline: MarkerTimelineModel;
+  readonly interactions: CanvasInteractionController;
   readonly toolButtons: Map<ActiveTool, HTMLElement>;
 
   midiData: MidiData | null = null;
   fileName = "demo_valse_rubato.mid";
   activeTool: ActiveTool = "beat";
-  isPanning = false;
-  panStartX = 0;
-  panStartY = 0;
-  panInitialScrollX = 0;
-  panInitialTopPitch = 88;
-  mousePos = { x: -1, y: -1 };
 
   constructor() {
-    this.dom = queryDomElements();
+    this.dom = {
+      pianoRollCanvas: requiredEl("pianoRollCanvas", HTMLCanvasElement),
+      toastContainer: requiredEl("toastContainer"),
+      fileNameDisplay: requiredEl("fileNameDisplay"),
+      zoomXSlider: requiredEl("zoomXSlider", HTMLInputElement),
+      zoomYSlider: requiredEl("zoomYSlider", HTMLInputElement),
+      chkSnapNotes: requiredEl("chkSnapNotes", HTMLInputElement),
+      statBars: requiredEl("statBars"),
+      statBeats: requiredEl("statBeats"),
+      statBpm: requiredEl("statBpm"),
+      iconPlay: requiredEl("iconPlay"),
+      iconPause: requiredEl("iconPause"),
+      labelPlayPause: requiredEl("labelPlayPause"),
+      midiFileInput: requiredEl("midiFileInput", HTMLInputElement),
+      dropOverlay: requiredEl("dropOverlay"),
+      btnLoadDemo: requiredEl("btnLoadDemo"),
+      btnPlayPause: requiredEl("btnPlayPause"),
+      btnStop: requiredEl("btnStop"),
+      btnExportMidi: requiredEl("btnExportMidi"),
+      btnUndo: requiredEl("btnUndo"),
+      btnRedo: requiredEl("btnRedo"),
+      btnMetronome: requiredEl("btnMetronome"),
+      btnMuteNotes: requiredEl("btnMuteNotes"),
+      btnLoop: requiredEl("btnLoop"),
+      btnFollowPlayhead: requiredEl("btnFollowPlayhead"),
+      btnTap: requiredEl("btnTap"),
+      toolSelect: requiredEl("toolSelect"),
+      toolBeat: requiredEl("toolBeat"),
+      toolBar: requiredEl("toolBar"),
+      btnSubdivide: requiredEl("btnSubdivide"),
+      btnAutoFromMidi: requiredEl("btnAutoFromMidi"),
+      btnClearMarkers: requiredEl("btnClearMarkers"),
+      btnFitMidi: requiredEl("btnFitMidi"),
+      cursorTooltip: requiredEl("cursorTooltip"),
+      workspaceContainer: requiredEl("workspaceContainer"),
+      timeDisplay: requiredEl("timeDisplay"),
+      barBeatDisplay: requiredEl("barBeatDisplay"),
+      selectPlaybackRate: requiredEl("selectPlaybackRate", HTMLSelectElement),
+      selectQuantizeGrid: requiredEl("selectQuantizeGrid", HTMLSelectElement),
+      btnQuantize: requiredEl("btnQuantize"),
+      notationPreviewPanel: requiredEl("notationPreviewPanel"),
+      notationPreviewScore: requiredEl("notationPreviewScore", HTMLDivElement),
+      notationPreviewKey: requiredEl("notationPreviewKey"),
+      selectNotationDenominator: requiredEl(
+        "selectNotationDenominator",
+        HTMLSelectElement,
+      ),
+    };
+
     this.player = new WebAudioMidiPlayer();
     this.renderer = new PianoRollRenderer(this.dom.pianoRollCanvas);
     this.notationPreview = new NotationPreviewController({
@@ -160,29 +125,57 @@ export class BeatMapperApp {
       ["beat", this.dom.toolBeat],
       ["bar", this.dom.toolBar],
     ]);
+    this.interactions = new CanvasInteractionController({
+      renderer: this.renderer,
+      timeline: this.timeline,
+      playback: this.playback,
+      notationPreview: this.notationPreview,
+      tooltipEl: this.dom.cursorTooltip,
+      zoomXSlider: this.dom.zoomXSlider,
+      getMidiData: () => this.midiData,
+      getActiveTool: () => this.activeTool,
+      setActiveTool: (tool) => {
+        this.setTool(tool);
+      },
+      snapTimeToNearestNote: (time) => this.snapTimeToNearestNote(time),
+      onUndo: () => {
+        this.undoEdit();
+      },
+      onRedo: () => {
+        this.redoEdit();
+      },
+      onTapMarker: (type) => {
+        this.tapMarker(type);
+      },
+      onToggleLoop: () => {
+        this.toggleLoop();
+      },
+      onDeleteSelected: () => {
+        this.timeline.deleteSelectedMarkers();
+      },
+      onUserScrollOrPan: () => {
+        if (this.playback.followPlayhead) {
+          this.setFollowPlayhead(false);
+        }
+      },
+    });
 
     this.initEventListeners();
+    this.interactions.bind();
     this.renderer.resize(this.dom.workspaceContainer);
     this.loadDemo();
-    this.playback.startLoop(() => this.getPlaybackContext());
-  }
-
-  private getPlaybackContext() {
-    return {
+    this.playback.startLoop(() => ({
       midiData: this.midiData,
       markers: this.timeline.markers,
-      getMusicalPositionAt: (timeSec: number) =>
+      getMusicalPositionAt: (timeSec) =>
         this.timeline.getMusicalPositionAt(timeSec),
-      ensurePlayheadVisible: (pos: number) => {
-        const playheadX = this.renderer.timeToX(pos);
-        if (playheadX > this.renderer.viewportWidth - 80) {
-          this.renderer.scrollX = pos - 1.5;
-        }
+      ensurePlayheadVisible: (pos) => {
+        this.renderer.ensureTimeVisible(pos);
       },
       onRenderFrame: () => {
         this.render();
       },
-    };
+    }));
   }
 
   showToast(
@@ -210,6 +203,8 @@ export class BeatMapperApp {
 
   loadDemo(): void {
     this.playback.stop();
+    this.playback.setLoopRange(null);
+    this.updateLoopButton();
     this.midiData = createDemoRubatoMidi();
     this.fileName = "valse_rubato_demo.mid";
     this.notationPreview.syncDenominatorFromMidi(this.midiData);
@@ -227,6 +222,8 @@ export class BeatMapperApp {
     if (!file) return;
     try {
       this.playback.stop();
+      this.playback.setLoopRange(null);
+      this.updateLoopButton();
       const buffer = await file.arrayBuffer();
       const parsed = MidiBinaryEngine.parse(buffer);
       this.midiData = parsed;
@@ -261,12 +258,19 @@ export class BeatMapperApp {
   }
 
   undoEdit(): void {
-    const undone = this.timeline.undoEdit();
-    if (!undone) {
+    if (!this.timeline.undoEdit()) {
       this.showToast("Aucune modification à annuler.", "info");
       return;
     }
     this.showToast("Dernière modification annulée.", "success");
+  }
+
+  redoEdit(): void {
+    if (!this.timeline.redoEdit()) {
+      this.showToast("Aucune modification à rétablir.", "info");
+      return;
+    }
+    this.showToast("Modification rétablie.", "success");
   }
 
   quantizeNotes(): void {
@@ -348,9 +352,67 @@ export class BeatMapperApp {
 
   tapMarker(type: MarkerType = "beat"): void {
     if (!this.midiData) return;
-    const tapTime = this.player.isPlaying ? this.player.playbackPosition : 0;
-    this.timeline.addMarker(tapTime, type);
+    this.timeline.addMarker(this.player.playbackPosition, type);
     this.player.playMetronomeClick(type === "bar");
+  }
+
+  toggleLoop(): void {
+    if (this.playback.loopRange) {
+      this.playback.setLoopRange(null);
+      this.updateLoopButton();
+      return;
+    }
+    const edges = this.timeline.getSelectedTimeEdges();
+    if (edges && edges.rightTime > edges.leftTime) {
+      this.playback.setLoopRange({
+        startTime: edges.leftTime,
+        endTime: edges.rightTime,
+      });
+    } else {
+      const pair = getNotationWindow(
+        this.timeline.markers,
+        this.player.playbackPosition,
+      );
+      if (!pair) {
+        this.showToast(
+          "Sélectionnez une plage ou ajoutez 2 débuts de mesure pour boucler.",
+          "warning",
+        );
+        return;
+      }
+      this.playback.setLoopRange(pair);
+    }
+    this.updateLoopButton();
+  }
+
+  private updateLoopButton(): void {
+    this.dom.btnLoop.className = this.playback.loopRange
+      ? "px-2 py-1.5 rounded-lg bg-emerald-600/20 border border-emerald-500/50 text-emerald-300 hover:bg-emerald-600/30 transition text-xs font-medium"
+      : "px-2 py-1.5 rounded-lg bg-daw-surface border border-daw-border text-slate-400 hover:text-slate-200 transition text-xs font-medium";
+  }
+
+  private setFollowPlayhead(enabled: boolean): void {
+    this.playback.followPlayhead = enabled;
+    this.dom.btnFollowPlayhead.className = enabled
+      ? "px-2 py-1.5 rounded-lg bg-emerald-600/20 border border-emerald-500/50 text-emerald-300 hover:bg-emerald-600/30 transition text-xs font-medium"
+      : "px-2 py-1.5 rounded-lg bg-daw-surface border border-daw-border text-slate-400 hover:text-slate-200 transition text-xs font-medium";
+  }
+
+  subdivideCurrentRange(): void {
+    const raw = window.prompt(
+      "Nombre de temps égaux dans la plage sélectionnée ou la mesure courante (2 à 16) :",
+      "4",
+    );
+    if (raw === null) return;
+    const count = Number(raw);
+    if (!this.timeline.subdivideRange(count, this.player.playbackPosition)) {
+      this.showToast(
+        "Impossible de subdiviser : sélectionnez une plage ou placez le curseur entre deux débuts de mesure (2–16 temps).",
+        "warning",
+      );
+      return;
+    }
+    this.showToast(`Plage subdivisée en ${count.toString()} temps égaux.`, "success");
   }
 
   exportMidiFile(): void {
@@ -369,6 +431,7 @@ export class BeatMapperApp {
       const blob = MidiBinaryEngine.exportRemappedMidi(
         this.midiData,
         this.timeline.markers,
+        this.notationPreview.getDenominator(),
       );
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -386,47 +449,21 @@ export class BeatMapperApp {
     }
   }
 
-  getSelectionModeAtX(x: number): MarkerDragState["mode"] | null {
-    if (this.activeTool !== "select") return null;
-    const edges = this.timeline.getSelectedTimeEdges();
-    if (!edges) return null;
-
-    const leftX = this.renderer.timeToX(edges.leftTime);
-    const rightX = this.renderer.timeToX(edges.rightTime);
-    const hitTolerance = 8;
-    if (Math.abs(x - leftX) <= hitTolerance) return "left-edge";
-    if (Math.abs(x - rightX) <= hitTolerance) return "right-edge";
-    if (x > leftX && x < rightX) return "inside";
-    return null;
-  }
-
   private setTool(tool: ActiveTool): void {
     this.activeTool = tool;
     for (const button of this.toolButtons.values()) {
-      button.className =
-        "tool-btn px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 border border-transparent text-slate-300 hover:bg-daw-panel transition";
+      button.className = TOOL_BUTTON_IDLE_CLASS;
     }
     const activeBtn = this.toolButtons.get(tool);
     if (!activeBtn) {
       throw new Error(`Tool button "${tool}" was not found.`);
     }
-    if (tool === "select") {
-      activeBtn.className =
-        "tool-btn px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 border border-slate-500 bg-slate-700/60 text-white transition";
-      this.renderer.canvas.style.cursor = "default";
-    } else if (tool === "beat") {
-      activeBtn.className =
-        "tool-btn px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 border border-blue-500 bg-blue-600/20 text-blue-300 tool-btn-active transition";
-      this.renderer.canvas.style.cursor = "crosshair";
-    } else {
-      activeBtn.className =
-        "tool-btn px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 border border-amber-500 bg-amber-500/20 text-amber-300 tool-bar-active transition";
-      this.renderer.canvas.style.cursor = "crosshair";
-    }
+    activeBtn.className = TOOL_BUTTON_ACTIVE_CLASS[tool];
+    this.renderer.canvas.style.cursor =
+      tool === "select" ? "default" : "crosshair";
   }
 
-  initEventListeners(): void {
-    const canvas = this.renderer.canvas;
+  private initEventListeners(): void {
     const {
       midiFileInput,
       dropOverlay,
@@ -435,24 +472,34 @@ export class BeatMapperApp {
       btnStop,
       btnExportMidi,
       btnUndo,
+      btnRedo,
       selectPlaybackRate,
       selectNotationDenominator,
       btnQuantize,
       btnMetronome,
+      btnMuteNotes,
+      btnLoop,
+      btnFollowPlayhead,
       btnTap,
       toolSelect,
       toolBeat,
       toolBar,
+      btnSubdivide,
       btnAutoFromMidi,
       btnClearMarkers,
       btnFitMidi,
       zoomXSlider,
       zoomYSlider,
-      cursorTooltip,
     } = this.dom;
 
     window.addEventListener("resize", () => {
       this.renderer.resize(this.dom.workspaceContainer);
+    });
+
+    window.addEventListener("beforeunload", (event) => {
+      if (this.timeline.history.canUndo) {
+        event.preventDefault();
+      }
     });
 
     midiFileInput.addEventListener("change", (event) => {
@@ -471,9 +518,7 @@ export class BeatMapperApp {
       e.preventDefault();
       dropOverlay.classList.add("hidden");
       const file = e.dataTransfer?.files[0];
-      if (file) {
-        void this.handleFileUpload(file);
-      }
+      if (file) void this.handleFileUpload(file);
     });
 
     btnLoadDemo.addEventListener("click", () => {
@@ -490,6 +535,9 @@ export class BeatMapperApp {
     });
     btnUndo.addEventListener("click", () => {
       this.undoEdit();
+    });
+    btnRedo.addEventListener("click", () => {
+      this.redoEdit();
     });
     selectPlaybackRate.addEventListener("change", (event) => {
       this.player.playbackRate = Number(
@@ -509,7 +557,18 @@ export class BeatMapperApp {
         ? "px-2.5 py-1.5 rounded-lg bg-blue-600/20 border border-blue-500/50 text-blue-300 hover:bg-blue-600/30 transition flex items-center gap-1.5 text-xs font-medium"
         : "px-2.5 py-1.5 rounded-lg bg-daw-surface border border-daw-border text-slate-400 hover:text-slate-200 transition flex items-center gap-1.5 text-xs font-medium";
     });
-
+    btnMuteNotes.addEventListener("click", () => {
+      this.player.notesMuted = !this.player.notesMuted;
+      btnMuteNotes.className = this.player.notesMuted
+        ? "px-2 py-1.5 rounded-lg bg-rose-950/60 border border-rose-600/50 text-rose-300 transition text-xs font-medium"
+        : "px-2 py-1.5 rounded-lg bg-daw-surface border border-daw-border text-slate-300 hover:text-white transition text-xs font-medium";
+    });
+    btnLoop.addEventListener("click", () => {
+      this.toggleLoop();
+    });
+    btnFollowPlayhead.addEventListener("click", () => {
+      this.setFollowPlayhead(!this.playback.followPlayhead);
+    });
     btnTap.addEventListener("click", () => {
       this.tapMarker("beat");
     });
@@ -524,6 +583,9 @@ export class BeatMapperApp {
       this.setTool("bar");
     });
 
+    btnSubdivide.addEventListener("click", () => {
+      this.subdivideCurrentRange();
+    });
     btnAutoFromMidi.addEventListener("click", () => {
       if (!this.midiData) return;
       const before = this.timeline.captureEditSnapshot();
@@ -534,12 +596,10 @@ export class BeatMapperApp {
         "info",
       );
     });
-
     btnClearMarkers.addEventListener("click", () => {
       this.timeline.clearAllMarkers();
       this.showToast("Tous les marqueurs ont été supprimés.", "warning");
     });
-
     btnFitMidi.addEventListener("click", () => {
       this.fitMidiToView();
     });
@@ -554,336 +614,6 @@ export class BeatMapperApp {
         (event.currentTarget as HTMLInputElement).value,
       );
     });
-
-    window.addEventListener("keydown", (e) => {
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLSelectElement ||
-        e.target instanceof HTMLTextAreaElement ||
-        (e.target instanceof HTMLElement && e.target.isContentEditable)
-      ) {
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
-        e.preventDefault();
-        this.undoEdit();
-        return;
-      }
-      if (e.code === "Space") {
-        e.preventDefault();
-        this.playback.togglePlayPause(this.midiData);
-      } else if (e.key === "t" || e.key === "T") {
-        e.preventDefault();
-        this.tapMarker("beat");
-      } else if (e.key === "m" || e.key === "M") {
-        e.preventDefault();
-        this.tapMarker("bar");
-      } else if (e.key === "Delete" || e.key === "Backspace") {
-        if (this.timeline.selectedMarkerId !== null) {
-          this.timeline.deleteMarker(this.timeline.selectedMarkerId);
-        }
-      } else if (e.key === "1") {
-        this.setTool("select");
-      } else if (e.key === "2") {
-        this.setTool("beat");
-      } else if (e.key === "3") {
-        this.setTool("bar");
-      }
-    });
-
-    canvas.addEventListener("contextmenu", (e) => {
-      e.preventDefault();
-    });
-
-    canvas.addEventListener("mousedown", (e) => {
-      const rect = canvas.getBoundingClientRect();
-      const x = e.clientX - rect.left;
-      const y = e.clientY - rect.top;
-
-      if (x < this.renderer.pianoWidth && y > this.renderer.rulerHeight) {
-        const pitch = this.renderer.yToPitch(y);
-        if (
-          pitch >= this.renderer.minPitch &&
-          pitch <= this.renderer.maxPitch
-        ) {
-          this.player.playNote(pitch, 100, 0.35);
-        }
-        return;
-      }
-
-      if (e.button === 2) {
-        const hit = this.renderer.findMarkerAtX(this.timeline.markers, x);
-        if (hit) {
-          this.timeline.deleteMarker(hit.id);
-        }
-        return;
-      }
-
-      if (e.button === 1) {
-        this.isPanning = true;
-        this.panStartX = x;
-        this.panStartY = y;
-        this.panInitialScrollX = this.renderer.scrollX;
-        this.panInitialTopPitch = this.renderer.topPitch;
-        canvas.style.cursor = "grabbing";
-        return;
-      }
-
-      if (e.button === 0 && x >= this.renderer.pianoWidth) {
-        const hit = this.renderer.findMarkerAtX(this.timeline.markers, x);
-        if (
-          hit &&
-          ((this.activeTool === "bar" && hit.type === "beat") ||
-            (this.activeTool === "beat" && hit.type === "bar"))
-        ) {
-          this.timeline.setMarkerType(hit.id, this.activeTool);
-          return;
-        }
-        if (this.activeTool === "select") {
-          const mode = this.getSelectionModeAtX(x);
-          if (mode && hit) {
-            this.timeline.beginMarkerDrag(
-              hit.id,
-              mode,
-              x,
-              this.renderer.xToTime(x),
-            );
-            canvas.style.cursor =
-              mode === "left-edge"
-                ? "w-resize"
-                : mode === "right-edge"
-                  ? "e-resize"
-                  : "col-resize";
-            return;
-          }
-          if (mode) {
-            const firstSelectedId: BeatMarker["id"] | null =
-              this.timeline.markers.find((marker) =>
-                this.timeline.selectedMarkerIds.has(marker.id),
-              )?.id ?? null;
-            this.timeline.beginMarkerDrag(
-              firstSelectedId,
-              mode,
-              x,
-              this.renderer.xToTime(x),
-            );
-            canvas.style.cursor =
-              mode === "left-edge"
-                ? "w-resize"
-                : mode === "right-edge"
-                  ? "e-resize"
-                  : "col-resize";
-            return;
-          }
-          if (hit) {
-            this.timeline.selectedMarkerIds = new Set([hit.id]);
-            this.timeline.selectedMarkerId = hit.id;
-            this.timeline.beginMarkerDrag(
-              hit.id,
-              "left-edge",
-              x,
-              this.renderer.xToTime(x),
-            );
-            canvas.style.cursor = "w-resize";
-            return;
-          }
-        } else if (hit) {
-          this.timeline.selectedMarkerIds = new Set([hit.id]);
-          this.timeline.beginMarkerDrag(
-            hit.id,
-            "individual",
-            x,
-            this.renderer.xToTime(x),
-          );
-          canvas.style.cursor = "ew-resize";
-          return;
-        }
-
-        if (y <= this.renderer.rulerHeight && this.activeTool === "select") {
-          this.player.playbackPosition = this.renderer.xToTime(x);
-          this.player.resetSchedule();
-          return;
-        }
-
-        if (this.activeTool === "beat" || this.activeTool === "bar") {
-          const rawTime = this.renderer.xToTime(x);
-          const snappedTime = this.snapTimeToNearestNote(rawTime);
-          const before = this.timeline.captureEditSnapshot();
-          this.timeline.addMarker(snappedTime, this.activeTool, false);
-          this.timeline.beginMarkerDrag(
-            this.timeline.selectedMarkerId,
-            "individual",
-            x,
-            this.renderer.xToTime(x),
-          );
-          this.timeline.markerDragBefore = before;
-        } else {
-          this.timeline.clearSelection();
-          this.timeline.markerSelectionDrag = {
-            startX: x,
-            startY: y,
-            currentX: x,
-            currentY: y,
-          };
-          canvas.style.cursor = "crosshair";
-        }
-      }
-    });
-
-    window.addEventListener("mousemove", (e) => {
-      const rect = canvas.getBoundingClientRect();
-      const x = e.clientX - rect.left;
-      const y = e.clientY - rect.top;
-      this.mousePos = { x, y };
-
-      const insideTimeline =
-        x >= this.renderer.pianoWidth &&
-        x <= rect.width &&
-        y >= 0 &&
-        y <= rect.height;
-      this.notationPreview.setPanelVisible(insideTimeline);
-
-      if (this.isPanning) {
-        const dx = x - this.panStartX;
-        const dy = y - this.panStartY;
-        this.renderer.scrollX = Math.max(
-          0,
-          this.panInitialScrollX - dx / this.renderer.pixelsPerSecond,
-        );
-        const pitchDelta = Math.round(dy / this.renderer.noteHeight);
-        this.renderer.topPitch = Math.max(
-          this.renderer.minPitch,
-          Math.min(
-            this.renderer.maxPitch,
-            this.panInitialTopPitch + pitchDelta,
-          ),
-        );
-        return;
-      }
-
-      if (this.timeline.markerSelectionDrag) {
-        this.timeline.markerSelectionDrag.currentX = Math.max(
-          this.renderer.pianoWidth,
-          Math.min(rect.width, x),
-        );
-        this.timeline.markerSelectionDrag.currentY = Math.max(
-          this.renderer.rulerHeight,
-          Math.min(rect.height, y),
-        );
-        cursorTooltip.classList.add("hidden");
-        return;
-      }
-
-      if (this.timeline.draggingMarkerId !== null) {
-        const targetTime = this.timeline.markerDragTargetTime(
-          x,
-          this.renderer.pixelsPerSecond,
-          (px) => this.renderer.xToTime(px),
-        );
-        const movedTime = this.timeline.moveMarkerTo(targetTime);
-        if (movedTime !== null) {
-          cursorTooltip.classList.remove("hidden");
-          cursorTooltip.style.left = `${Math.min(rect.width - 90, Math.max(65, x + 12)).toString()}px`;
-          cursorTooltip.style.top = `${Math.max(50, y - 24).toString()}px`;
-          cursorTooltip.textContent = `${movedTime.toFixed(3)}s`;
-        }
-        return;
-      }
-
-      if (insideTimeline) {
-        const hit = this.renderer.findMarkerAtX(this.timeline.markers, x);
-        this.timeline.hoveredMarkerId = hit ? hit.id : null;
-        const selectionMode = this.getSelectionModeAtX(x);
-        if (selectionMode === "left-edge") {
-          canvas.style.cursor = "w-resize";
-        } else if (selectionMode === "right-edge") {
-          canvas.style.cursor = "e-resize";
-        } else if (selectionMode === "inside") {
-          canvas.style.cursor = "col-resize";
-        } else if (hit) {
-          canvas.style.cursor = "ew-resize";
-        } else {
-          canvas.style.cursor =
-            this.activeTool === "select" ? "default" : "crosshair";
-        }
-
-        const hoverTime = this.snapTimeToNearestNote(this.renderer.xToTime(x));
-        cursorTooltip.classList.remove("hidden");
-        cursorTooltip.style.left = `${Math.min(rect.width - 90, Math.max(65, x + 12)).toString()}px`;
-        cursorTooltip.style.top = `${Math.max(50, y - 24).toString()}px`;
-        cursorTooltip.textContent = `${hoverTime.toFixed(3)}s`;
-      } else {
-        this.timeline.hoveredMarkerId = null;
-        cursorTooltip.classList.add("hidden");
-      }
-    });
-
-    window.addEventListener("mouseup", () => {
-      if (this.isPanning) {
-        this.isPanning = false;
-        canvas.style.cursor =
-          this.activeTool === "select" ? "default" : "crosshair";
-      }
-      if (this.timeline.draggingMarkerId !== null) {
-        this.timeline.commitMarkerDragHistory();
-        this.timeline.draggingMarkerId = null;
-        this.timeline.markerDragState = null;
-        canvas.style.cursor =
-          this.activeTool === "select" ? "default" : "crosshair";
-      }
-      if (this.timeline.markerSelectionDrag) {
-        const { startX, currentX } = this.timeline.markerSelectionDrag;
-        this.timeline.selectRange(
-          this.renderer.xToTime(startX),
-          this.renderer.xToTime(currentX),
-        );
-        this.timeline.markerSelectionDrag = null;
-        canvas.style.cursor = "default";
-      }
-    });
-
-    canvas.addEventListener(
-      "wheel",
-      (e) => {
-        e.preventDefault();
-        if (e.ctrlKey || e.metaKey) {
-          const rect = canvas.getBoundingClientRect();
-          const mouseX = e.clientX - rect.left;
-          const timeAtMouse = this.renderer.xToTime(mouseX);
-
-          const zoomFactor = e.deltaY < 0 ? 1.15 : 0.87;
-          this.renderer.pixelsPerSecond = Math.max(
-            Number(zoomXSlider.min),
-            Math.min(450, this.renderer.pixelsPerSecond * zoomFactor),
-          );
-          zoomXSlider.value = this.renderer.pixelsPerSecond.toString();
-
-          this.renderer.scrollX = Math.max(
-            0,
-            timeAtMouse -
-              (mouseX - this.renderer.pianoWidth) /
-                this.renderer.pixelsPerSecond,
-          );
-        } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-          const delta = e.deltaX !== 0 ? e.deltaX : e.deltaY;
-          this.renderer.scrollX = Math.max(
-            0,
-            this.renderer.scrollX +
-              (delta * 0.5) / this.renderer.pixelsPerSecond,
-          );
-        } else {
-          const pitchStep = e.deltaY > 0 ? -2 : 2;
-          this.renderer.topPitch = Math.max(
-            this.renderer.minPitch,
-            Math.min(
-              this.renderer.maxPitch,
-              this.renderer.topPitch + pitchStep,
-            ),
-          );
-        }
-      },
-      { passive: false },
-    );
   }
 
   render(): void {
@@ -895,15 +625,16 @@ export class BeatMapperApp {
       draggingMarkerId: this.timeline.draggingMarkerId,
       markerSelectionDrag: this.timeline.markerSelectionDrag,
       activeTool: this.activeTool,
-      mousePos: this.mousePos,
+      mousePos: this.interactions.mousePos,
       isPlaying: this.player.isPlaying,
       playbackPosition: this.player.playbackPosition,
+      loopRange: this.playback.loopRange,
       snapTimeToNearestNote: (rawTime) => this.snapTimeToNearestNote(rawTime),
     });
     this.notationPreview.render(
       this.midiData,
       this.timeline.markers,
-      this.renderer.xToTime(this.mousePos.x),
+      this.renderer.xToTime(this.interactions.mousePos.x),
     );
   }
 }

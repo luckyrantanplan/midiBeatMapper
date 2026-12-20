@@ -87,29 +87,32 @@ flowchart TB
         direction TB
 
         subgraph DOM["Couche HTML & Styles (DOM)"]
-            HTML["index.html / styles.css\n• Barre de transport, vitesse, quantification\n• Boutons Import / Démo Rubato / Export / Annuler\n• Raccourcis (T, M, Espace, Suppr, Ctrl/Cmd+Z)\n• Piano Roll, clavier latéral & aperçu de portée"]
+            HTML["index.html / styles.css\n• Barre de transport, vitesse, boucle, suivi, mute notes\n• Import / Démo Rubato / Export / Annuler / Rétablir / Subdiviser\n• Raccourcis (1/2/3, T, M, L, Espace, Flèches, Suppr, Ctrl+Z/Y)\n• Piano Roll, clavier latéral & aperçu de portée"]
         end
 
-        subgraph JS["Modules JavaScript (Côté Client)"]
+        subgraph JS["Modules TypeScript (Côté Client)"]
             direction LR
 
             subgraph UIMod["Module UI & Contrôleurs"]
-                Ctrl["Controller / AppState\n• Outils, Snap sur notes & Tap Tempo\n• Quantification droite / triolets\n• Historique Ctrl/Cmd+Z des notes et marqueurs"]
-                PianoUI["PianoRollView\n• Gestion zoom, scroll & coordonnées X/Y\n• Rendu multi-couches sur Canvas"]
-                NotationUI["NotationPreview\n• Grand système piano (sol/fa)\n• Partage des notes à MIDI 60\n• Tonalité inférée depuis les notes"]
+                Ctrl["BeatMapperApp\n• Cache DOM unique & orchestration\n• Import / export MIDI & quantification\n• Boucle [L] & garde beforeunload"]
+                Input["CanvasInteractionController\n• Souris, molette, clavier & scrub règle\n• Sélection de plage, glisser-déposer, nudging"]
+                PianoUI["PianoRollRenderer\n• DPR, coordonnées X/Y & zone de boucle\n• Passe unifiée grille/règle (MarkerDisplayItem)"]
+                NotationUI["NotationPreviewController\n• Cache de signature & rendu lazy si visible\n• Grand système piano (sol/fa) via VexFlow"]
+                Playback["PlaybackController\n• Boucle RAF, lookahead & recherche binaire\n• Suivi tête de lecture & boucle"]
             end
 
             subgraph CoreMod["Module Métier (Beat Mapping)"]
-                Model["BeatMapModel\n• Notes absolues (secondes) vs grille\n• Liste triée des repères (Temps / Mesures)\n• Calcul local du BPM & TimeSignature"]
-                History["EditHistory\n• Snapshots note/repères\n• Jusqu'à 100 états annulables"]
+                Model["MarkerTimelineModel & marker-geometry\n• Marqueurs, sélection, subdivision & nudging\n• Calcul BPM / mesures partagé"]
+                Theory["music-theory.ts\n• Intervalles précalculés & quantification\n• Tonalité inférée & fenêtres de mesures"]
+                History["EditHistory\n• Snapshots structurels (sans JSON)\n• Undo / Redo jusqu'à 100 états"]
             end
 
             subgraph CodecMod["Module Binaire MIDI"]
-                MidiEngine["SmfCodec (Format 1)\n• Parsing binaire (.mid / .midi)\n• Génération piste Conductor (SetTempo,\n  TimeSignature) & recalage des ticks\n• Création Blob pour téléchargement"]
+                MidiEngine["MidiBinaryEngine (Format 1)\n• Parsing binaire borné (.mid / .midi)\n• Export Conductor avec dénominateur choisi\n• Création Blob pour téléchargement"]
             end
 
             subgraph AudioMod["Module Audio Temps Réel"]
-                AudioEngine["WebAudioEngine\n• Synthétiseur polyphonique (notes)\n• Métronome synchronisé (clic mesure/temps)\n• Vitesse 1x / 1/2 / 1/4"]
+                AudioEngine["WebAudioMidiPlayer\n• Synthétiseur polyphonique (mute possible)\n• Métronome synchronisé par ID (volume réglable)\n• Vitesse 1x / 1/2 / 1/4"]
             end
         end
 
@@ -130,11 +133,15 @@ flowchart TB
     HTML -->|"Héberge l'aperçu"| NotationCanvas
 
     %% Liaisons entre modules JS
+    Ctrl -->|"Délègue entrées souris/clavier"| Input
+    Input -->|"Scrub / boucle / outils"| Playback
+    Input -->|"Éditions & sélection"| Model
     Ctrl -->|"Ajoute / déplace / supprime repères\n& déclenche recalcul"| Model
-    Ctrl -->|"Lance / met en pause / positionne"| AudioEngine
+    Ctrl -->|"Lance / met en pause / positionne"| Playback
+    Playback -->|"Programme notes & clics (lookahead)"| AudioEngine
     Ctrl -->|"Demande import / export"| MidiEngine
-    Ctrl -->|"Capture / restaure éditions"| History
-    Ctrl -->|"Mappe les attaques sur la grille"| Model
+    Model -->|"Capture / restaure Undo & Redo"| History
+    Ctrl -->|"Mappe les attaques sur la grille"| Theory
 
     Model -->|"Fournit notes, grille & BPM\npar segment"| PianoUI
     Model -->|"Fournit les notes de 2 mesures\nau pointeur"| NotationUI

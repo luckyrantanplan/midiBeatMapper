@@ -19,6 +19,16 @@ export interface NoteSpelling {
 
 export type PianoStaff = "treble" | "bass";
 
+export const VALID_DENOMINATORS: ReadonlySet<number> = new Set([
+  2, 4, 8, 16, 32,
+]);
+
+export interface MeasurePairBoundaries {
+  boundaries: number[];
+  firstMeasure: number;
+  measureTimes: readonly [readonly [number, number], readonly [number, number]];
+}
+
 const MAJOR_PROFILE = [
   6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88,
 ];
@@ -44,70 +54,74 @@ const KEY_NAMES_BY_FIFTHS: Record<number, { major: string; minor: string }> = {
   7: { major: "C#", minor: "A#" },
 };
 
-function sortedUsableMarkers(markers: BeatMarker[]): BeatMarker[] {
-  return [...markers].sort((a, b) => a.time - b.time);
+interface UsableIntervalMap {
+  sorted: BeatMarker[];
+  usableIndices: number[];
 }
 
-function findUsableInterval(
-  markers: BeatMarker[],
-  time: number,
-  direction: "first" | "last" | "containing",
-): number | null {
-  const sorted = sortedUsableMarkers(markers);
+function buildUsableIntervals(markers: BeatMarker[]): UsableIntervalMap | null {
+  const sorted = [...markers].sort((a, b) => a.time - b.time);
   if (sorted.length < 2) return null;
 
-  const usable: number[] = [];
+  const usableIndices: number[] = [];
   for (let i = 0; i < sorted.length - 1; i++) {
     if (
       Number.isFinite(sorted[i].time) &&
       Number.isFinite(sorted[i + 1].time) &&
       sorted[i + 1].time > sorted[i].time
     ) {
-      usable.push(i);
+      usableIndices.push(i);
     }
   }
-  if (usable.length === 0) return null;
-
-  if (direction === "first") return usable[0];
-  if (direction === "last") return usable[usable.length - 1];
-  for (const index of usable) {
-    if (time <= sorted[index + 1].time) return index;
-  }
-  return usable[usable.length - 1];
+  if (usableIndices.length === 0) return null;
+  return { sorted, usableIndices };
 }
 
-export function timeToBeatPosition(
-  markers: BeatMarker[],
+function findContainingIntervalIndex(
+  map: UsableIntervalMap,
+  time: number,
+): number {
+  const { sorted, usableIndices } = map;
+  if (time < (sorted[0]?.time ?? 0)) return usableIndices[0];
+
+  let low = 0;
+  let high = usableIndices.length - 1;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (time <= sorted[usableIndices[mid] + 1].time) {
+      high = mid;
+    } else {
+      low = mid + 1;
+    }
+  }
+  return usableIndices[low];
+}
+
+function timeToBeatPositionFromMap(
+  map: UsableIntervalMap,
   time: number,
 ): number | null {
   if (!Number.isFinite(time)) return null;
-  const sorted = sortedUsableMarkers(markers);
-  const intervalIndex =
-    time < (sorted[0]?.time ?? 0)
-      ? findUsableInterval(sorted, time, "first")
-      : findUsableInterval(sorted, time, "containing");
-  if (intervalIndex === null) return null;
-  const start = sorted[intervalIndex].time;
-  const end = sorted[intervalIndex + 1].time;
+  const intervalIndex = findContainingIntervalIndex(map, time);
+  const start = map.sorted[intervalIndex].time;
+  const end = map.sorted[intervalIndex + 1].time;
   return intervalIndex + (time - start) / (end - start);
 }
 
-export function beatPositionToTime(
-  markers: BeatMarker[],
+function beatPositionToTimeFromMap(
+  map: UsableIntervalMap,
   beatPosition: number,
 ): number | null {
   if (!Number.isFinite(beatPosition)) return null;
-  const sorted = sortedUsableMarkers(markers);
+  const { sorted, usableIndices } = map;
   const intervalIndex =
     beatPosition < 0
-      ? findUsableInterval(sorted, beatPosition, "first")
+      ? usableIndices[0]
       : beatPosition >= sorted.length - 1
-        ? findUsableInterval(sorted, beatPosition, "last")
+        ? usableIndices[usableIndices.length - 1]
         : Math.floor(beatPosition);
   if (
-    intervalIndex === null ||
-    !sorted[intervalIndex] ||
-    !sorted[intervalIndex + 1] ||
+    intervalIndex >= sorted.length - 1 ||
     sorted[intervalIndex + 1].time <= sorted[intervalIndex].time
   ) {
     return null;
@@ -115,6 +129,26 @@ export function beatPositionToTime(
   const start = sorted[intervalIndex].time;
   const duration = sorted[intervalIndex + 1].time - start;
   return start + (beatPosition - intervalIndex) * duration;
+}
+
+export function timeToBeatPosition(
+  markers: BeatMarker[],
+  time: number,
+): number | null {
+  if (!Number.isFinite(time)) return null;
+  const map = buildUsableIntervals(markers);
+  if (!map) return null;
+  return timeToBeatPositionFromMap(map, time);
+}
+
+export function beatPositionToTime(
+  markers: BeatMarker[],
+  beatPosition: number,
+): number | null {
+  if (!Number.isFinite(beatPosition)) return null;
+  const map = buildUsableIntervals(markers);
+  if (!map) return null;
+  return beatPositionToTimeFromMap(map, beatPosition);
 }
 
 export function quantizeNoteOnsets(
@@ -127,26 +161,26 @@ export function quantizeNoteOnsets(
       "Grid subdivisions per beat must be a positive integer.",
     );
   }
-  const sortedMarkers = sortedUsableMarkers(markers);
+  const map = buildUsableIntervals(markers);
   if (
-    sortedMarkers.length < 2 ||
-    sortedMarkers.some(
+    !map ||
+    map.sorted.some(
       (marker, index) =>
         !Number.isFinite(marker.time) ||
-        (index > 0 && marker.time <= sortedMarkers[index - 1].time),
+        (index > 0 && marker.time <= map.sorted[index - 1].time),
     )
   ) {
     return null;
   }
 
   return notes.map((note) => {
-    const beat = timeToBeatPosition(markers, note.startTime);
+    const beat = timeToBeatPositionFromMap(map, note.startTime);
     if (beat === null) {
       throw new Error("Could not map a note onset to the beat grid.");
     }
     const snappedBeat =
       Math.round(beat * subdivisionsPerBeat) / subdivisionsPerBeat;
-    const snappedTime = beatPositionToTime(markers, snappedBeat);
+    const snappedTime = beatPositionToTimeFromMap(map, snappedBeat);
     if (snappedTime === null) {
       throw new Error("Could not map a quantized onset back to time.");
     }
@@ -160,10 +194,10 @@ export function quantizeNoteOnsets(
   });
 }
 
-export function getNotationWindow(
+export function getMeasurePairBoundaries(
   markers: BeatMarker[],
   cursorTime: number,
-): NotationWindow | null {
+): MeasurePairBoundaries | null {
   const barTimes = [
     ...new Set(
       markers
@@ -175,13 +209,12 @@ export function getNotationWindow(
   ].sort((a, b) => a - b);
   if (barTimes.length < 2) return null;
 
-  const lastMeasureDuration =
-    barTimes[barTimes.length - 1] - barTimes[barTimes.length - 2];
+  const lastBarTime = barTimes[barTimes.length - 1];
+  const previousBarTime = barTimes[barTimes.length - 2];
+  const lastMeasureDuration = lastBarTime - previousBarTime;
   if (lastMeasureDuration <= 0) return null;
-  const boundaries = [
-    ...barTimes,
-    barTimes[barTimes.length - 1] + lastMeasureDuration,
-  ];
+
+  const boundaries = [...barTimes, lastBarTime + lastMeasureDuration];
   const measureCount = boundaries.length - 1;
   let cursorMeasure = 0;
   while (
@@ -192,8 +225,24 @@ export function getNotationWindow(
   }
   const firstMeasure = Math.min(cursorMeasure, measureCount - 2);
   return {
-    startTime: boundaries[firstMeasure],
-    endTime: boundaries[firstMeasure + 2],
+    boundaries,
+    firstMeasure,
+    measureTimes: [
+      [boundaries[firstMeasure], boundaries[firstMeasure + 1]],
+      [boundaries[firstMeasure + 1], boundaries[firstMeasure + 2]],
+    ],
+  };
+}
+
+export function getNotationWindow(
+  markers: BeatMarker[],
+  cursorTime: number,
+): NotationWindow | null {
+  const pair = getMeasurePairBoundaries(markers, cursorTime);
+  if (!pair) return null;
+  return {
+    startTime: pair.measureTimes[0][0],
+    endTime: pair.measureTimes[1][1],
   };
 }
 

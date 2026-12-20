@@ -11,10 +11,12 @@ import {
   Voice,
 } from "vexflow";
 import {
+  getMeasurePairBoundaries,
   inferKeySignature,
   staffForPianoPitch,
   spellPitch,
   timeToBeatPosition,
+  VALID_DENOMINATORS,
 } from "./music-theory.ts";
 import type { BeatMarker, MidiNote } from "./types.ts";
 
@@ -45,7 +47,6 @@ export interface NotationPreviewData {
   measures: [NotationMeasure, NotationMeasure];
 }
 
-const VALID_DENOMINATORS = new Set([2, 4, 8, 16, 32]);
 const VALID_SUBDIVISIONS = new Set([1, 2, 3, 4, 6, 8, 12]);
 const SHARP_ORDER = ["F", "C", "G", "D", "A", "E", "B"];
 const FLAT_ORDER = ["B", "E", "A", "D", "G", "C", "F"];
@@ -102,32 +103,9 @@ export function buildNotationPreviewData(
     throw new RangeError("Notation grid resolution is not supported.");
   }
 
-  const barTimes = uniqueSorted(
-    markers
-      .filter((marker) => marker.type === "bar" && Number.isFinite(marker.time))
-      .map((marker) => marker.time),
-  );
-  if (barTimes.length < 2) return null;
-
-  const lastBarTime = barTimes.at(-1);
-  const previousBarTime = barTimes.at(-2);
-  if (lastBarTime === undefined || previousBarTime === undefined) return null;
-  const lastMeasureDuration = lastBarTime - previousBarTime;
-  if (lastMeasureDuration <= 0) return null;
-  const boundaries = [...barTimes, lastBarTime + lastMeasureDuration];
-  const measureCount = boundaries.length - 1;
-  let cursorMeasure = 0;
-  while (
-    cursorMeasure < measureCount - 1 &&
-    boundaries[cursorMeasure + 1] <= cursorTime
-  ) {
-    cursorMeasure++;
-  }
-  const firstMeasure = Math.min(cursorMeasure, measureCount - 2);
-  const measureTimes = [
-    [boundaries[firstMeasure], boundaries[firstMeasure + 1]],
-    [boundaries[firstMeasure + 1], boundaries[firstMeasure + 2]],
-  ] as const;
+  const pair = getMeasurePairBoundaries(markers, cursorTime);
+  if (!pair) return null;
+  const { boundaries, firstMeasure, measureTimes } = pair;
   const previousNumerator =
     firstMeasure > 0
       ? measureNumerator(
@@ -480,6 +458,20 @@ export function applyNominalMetricDurations(
   }
 }
 
+function mergeEventIntoChord(target: ChordEvent, source: ChordEvent): void {
+  for (const frag of source.fragments) {
+    if (!target.pitches.includes(frag.pitch)) {
+      target.pitches.push(frag.pitch);
+      target.fragments.push(frag);
+    }
+  }
+  target.endSlot = Math.max(target.endSlot, source.endSlot);
+  target.soundingEndSlot = Math.max(
+    target.soundingEndSlot,
+    source.soundingEndSlot,
+  );
+}
+
 export function assignVoices(events: ChordEvent[]): VoiceLane[] {
   const lanes: VoiceLane[] = [{ endSlot: 0, events: [] }];
 
@@ -493,17 +485,7 @@ export function assignVoices(events: ChordEvent[]): VoiceLane[] {
 
     const lastPrimary = primaryLane.events.at(-1);
     if (lastPrimary && Math.abs(lastPrimary.startSlot - event.startSlot) <= 1) {
-      for (const frag of event.fragments) {
-        if (!lastPrimary.pitches.includes(frag.pitch)) {
-          lastPrimary.pitches.push(frag.pitch);
-          lastPrimary.fragments.push(frag);
-        }
-      }
-      lastPrimary.endSlot = Math.max(lastPrimary.endSlot, event.endSlot);
-      lastPrimary.soundingEndSlot = Math.max(
-        lastPrimary.soundingEndSlot,
-        event.soundingEndSlot,
-      );
+      mergeEventIntoChord(lastPrimary, event);
       primaryLane.endSlot = Math.max(primaryLane.endSlot, lastPrimary.endSlot);
       continue;
     }
@@ -528,17 +510,7 @@ export function assignVoices(events: ChordEvent[]): VoiceLane[] {
           : primaryLane;
       const lastTarget = target.events.at(-1);
       if (lastTarget) {
-        for (const frag of event.fragments) {
-          if (!lastTarget.pitches.includes(frag.pitch)) {
-            lastTarget.pitches.push(frag.pitch);
-            lastTarget.fragments.push(frag);
-          }
-        }
-        lastTarget.endSlot = Math.max(lastTarget.endSlot, event.endSlot);
-        lastTarget.soundingEndSlot = Math.max(
-          lastTarget.soundingEndSlot,
-          event.soundingEndSlot,
-        );
+        mergeEventIntoChord(lastTarget, event);
         target.endSlot = Math.max(target.endSlot, lastTarget.endSlot);
       }
     }

@@ -1,4 +1,4 @@
-import { getNotationWindow } from "./music-theory.ts";
+import { getNotationWindow, VALID_DENOMINATORS } from "./music-theory.ts";
 import {
   buildNotationPreviewData,
   renderNotationPreview as drawNotationPreview,
@@ -13,10 +13,9 @@ export interface NotationPreviewElements {
   quantizeGridSelect: HTMLSelectElement;
 }
 
-const VALID_DENOMINATORS = [2, 4, 8, 16, 32];
-
 export class NotationPreviewController {
   private renderSignature: string | null = null;
+  private isPanelVisible = false;
   private readonly elements: NotationPreviewElements;
 
   constructor(elements: NotationPreviewElements) {
@@ -28,6 +27,7 @@ export class NotationPreviewController {
   }
 
   setPanelVisible(visible: boolean): void {
+    this.isPanelVisible = visible;
     if (visible) {
       this.elements.panel.classList.remove("hidden");
     } else {
@@ -37,9 +37,11 @@ export class NotationPreviewController {
 
   syncDenominatorFromMidi(midiData: MidiData | null): void {
     const importedDenominator = midiData?.originalTimeSigs[0]?.denominator;
-    const denominator = VALID_DENOMINATORS.includes(importedDenominator ?? 0)
-      ? importedDenominator
-      : 4;
+    const denominator =
+      importedDenominator !== undefined &&
+      VALID_DENOMINATORS.has(importedDenominator)
+        ? importedDenominator
+        : 4;
     this.elements.denominatorSelect.value = String(denominator);
     this.invalidate();
   }
@@ -57,6 +59,7 @@ export class NotationPreviewController {
     markers: BeatMarker[],
     cursorTime: number,
   ): void {
+    if (!this.isPanelVisible) return;
     const window = getNotationWindow(markers, cursorTime);
     const denominator = this.getDenominator();
     const subdivisionsPerBeat = this.getSubdivisionsPerBeat();

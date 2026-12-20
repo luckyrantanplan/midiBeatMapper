@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint \"src/ts/**/*.ts\" \"tests/**/*.ts\"",
     "check": "npm run typecheck && npm run lint && node --check tailwind.config.cjs && node --check postcss.config.cjs",
-    "test": "npm run check && node --test tests/beat-mapper-app.test.ts",
+    "test": "npm run check && node --test tests/*.test.ts",
     "format": "prettier --write ."
   },
   "dependencies": {

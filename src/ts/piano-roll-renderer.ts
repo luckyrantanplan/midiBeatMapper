@@ -2,6 +2,7 @@ import {
   computeMarkerDisplayItems,
   type MarkerDisplayItem,
 } from "./marker-geometry.ts";
+import type { LoopRange } from "./playback-controller.ts";
 import type {
   ActiveTool,
   BeatMarker,
@@ -20,6 +21,7 @@ export interface PianoRollRenderState {
   mousePos: { x: number; y: number };
   isPlaying: boolean;
   playbackPosition: number;
+  loopRange: LoopRange | null;
   snapTimeToNearestNote: (rawTimeSec: number) => number;
 }
 
@@ -153,9 +155,11 @@ export class PianoRollRenderer {
     zoomYSlider.value = this.noteHeight.toString();
 
     const fittedTimeWidth = timeSpan * this.pixelsPerSecond;
-    this.scrollX =
+    this.scrollX = Math.max(
+      0,
       earliestStart -
-      (availableWidth - fittedTimeWidth) / (2 * this.pixelsPerSecond);
+        (availableWidth - fittedTimeWidth) / (2 * this.pixelsPerSecond),
+    );
 
     const fittedPitchHeight = pitchRows * this.noteHeight;
     const topPadding = (availableHeight - fittedPitchHeight) / 2;
@@ -167,6 +171,15 @@ export class PianoRollRenderer {
       ),
     );
     return true;
+  }
+
+  ensureTimeVisible(timeSec: number): void {
+    const x = this.timeToX(timeSec);
+    if (x > this.viewportWidth - 80) {
+      this.scrollX = Math.max(0, timeSec - 1.5);
+    } else if (x < this.pianoWidth + 20) {
+      this.scrollX = Math.max(0, timeSec - 0.5);
+    }
   }
 
   render(state: PianoRollRenderState): void {
@@ -301,7 +314,25 @@ export class PianoRollRenderer {
       ctx.setLineDash([]);
     }
 
-    // 7. Tête de lecture (Playhead)
+    // 7. Zone de boucle éventuelle
+    if (state.loopRange) {
+      const loopLeft = Math.max(
+        this.pianoWidth,
+        this.timeToX(state.loopRange.startTime),
+      );
+      const loopRight = Math.min(width, this.timeToX(state.loopRange.endTime));
+      if (loopRight > loopLeft) {
+        ctx.fillStyle = "rgba(16, 185, 129, 0.08)";
+        ctx.fillRect(
+          loopLeft,
+          this.rulerHeight,
+          loopRight - loopLeft,
+          height - this.rulerHeight,
+        );
+      }
+    }
+
+    // 8. Tête de lecture (Playhead)
     const playX = this.timeToX(state.playbackPosition);
     if (playX >= this.pianoWidth && playX <= width) {
       ctx.strokeStyle = "#10b981";
@@ -336,6 +367,18 @@ export class PianoRollRenderer {
       state.selectedMarkerIds,
       width,
     );
+
+    if (state.loopRange) {
+      const loopLeft = Math.max(
+        this.pianoWidth,
+        this.timeToX(state.loopRange.startTime),
+      );
+      const loopRight = Math.min(width, this.timeToX(state.loopRange.endTime));
+      if (loopRight > loopLeft) {
+        ctx.fillStyle = "rgba(16, 185, 129, 0.85)";
+        ctx.fillRect(loopLeft, 0, loopRight - loopLeft, 4);
+      }
+    }
 
     // 9. Clavier de piano latéral
     this.renderPianoKeyboard(ctx, height);

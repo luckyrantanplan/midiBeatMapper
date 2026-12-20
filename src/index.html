@@ -198,6 +198,30 @@
           Métronome
         </button>
 
+        <button
+          id="btnMuteNotes"
+          class="px-2 py-1.5 rounded-lg bg-daw-surface border border-daw-border text-slate-300 hover:text-white transition text-xs font-medium"
+          title="Couper ou réactiver la lecture des notes MIDI"
+        >
+          Notes
+        </button>
+
+        <button
+          id="btnLoop"
+          class="px-2 py-1.5 rounded-lg bg-daw-surface border border-daw-border text-slate-400 hover:text-slate-200 transition text-xs font-medium"
+          title="Activer/Désactiver la boucle sur la sélection ou les 2 mesures courantes [L]"
+        >
+          Boucle [L]
+        </button>
+
+        <button
+          id="btnFollowPlayhead"
+          class="px-2 py-1.5 rounded-lg bg-emerald-600/20 border border-emerald-500/50 text-emerald-300 hover:bg-emerald-600/30 transition text-xs font-medium"
+          title="Suivre automatiquement la tête de lecture pendant la lecture"
+        >
+          Suivre
+        </button>
+
         <!-- Tap Tempo en direct -->
         <button
           id="btnTap"
@@ -330,6 +354,13 @@
         >
           Annuler
         </button>
+        <button
+          id="btnRedo"
+          class="px-2.5 py-1 rounded-md bg-daw-panel hover:bg-slate-700 border border-daw-border text-xs text-slate-300 transition"
+          title="Rétablir la modification annulée (Ctrl+Shift+Z / Ctrl+Y)"
+        >
+          Rétablir
+        </button>
         <div class="flex items-center gap-1.5 text-xs text-slate-300">
           <label for="selectQuantizeGrid">Quantifier</label>
           <select
@@ -354,6 +385,13 @@
           </button>
         </div>
         <button
+          id="btnSubdivide"
+          class="px-2.5 py-1 rounded-md bg-daw-panel hover:bg-slate-700 border border-daw-border text-xs text-slate-300 transition"
+          title="Subdiviser la sélection ou la mesure courante en N temps égaux"
+        >
+          Subdiviser
+        </button>
+        <button
           id="btnAutoFromMidi"
           class="px-2.5 py-1 rounded-md bg-daw-panel hover:bg-slate-700 border border-daw-border text-xs text-slate-300 transition"
           title="Reconstruire la grille depuis la piste de tempo d'origine du fichier MIDI"
@@ -377,8 +415,8 @@
             type="range"
             id="zoomXSlider"
             min="30"
-            max="400"
-            value="110"
+            max="450"
+            value="115"
             step="any"
             class="w-20 accent-blue-500 cursor-pointer"
           />
@@ -485,23 +523,29 @@
         class="absolute bottom-3 right-4 bg-daw-panel/90 backdrop-blur border border-daw-border px-3 py-1.5 rounded-lg text-[11px] text-slate-400 flex items-center gap-3 pointer-events-none shadow-lg"
       >
         <span
-          ><strong class="text-slate-200">Clic gauche :</strong> Placer /
-          Déplacer</span
+          ><strong class="text-slate-200">1/2/3 :</strong> Outils</span
         >
         <span
-          ><strong class="text-slate-200">Clic droit ou Suppr :</strong> Effacer
-          marqueur</span
+          ><strong class="text-slate-200">Clic règle :</strong> Placer
+          curseur</span
         >
         <span
-          ><strong class="text-slate-200">Molette / Shift+Molette :</strong>
-          Défiler / Zoomer</span
+          ><strong class="text-slate-200">Ctrl+Molette / Shift+Molette :</strong>
+          Zoomer / Défiler H</span
         >
         <span
           ><strong class="text-slate-200">Espace :</strong> Lecture/Pause</span
         >
         <span
-          ><strong class="text-slate-200">[T] / [M] :</strong> Tap Temps /
-          Mesure</span
+          ><strong class="text-slate-200">[T]/[M]/[L] :</strong> Temps / Mesure /
+          Boucle</span
+        >
+        <span
+          ><strong class="text-slate-200">←/→ :</strong> Ajuster (±10ms)</span
+        >
+        <span
+          ><strong class="text-slate-200">Ctrl+Z/Y :</strong>
+          Annuler/Rétablir</span
         >
       </div>
     </main>

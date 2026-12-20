@@ -1,3 +1,4 @@
+import { VALID_DENOMINATORS } from "./music-theory.ts";
 import type {
   MidiData,
   MidiGridMarker,
@@ -341,8 +342,16 @@ export const MidiBinaryEngine = {
    * des marqueurs de temps/mesures définis par l'utilisateur.
    * Ne mute pas les objets marqueurs d'entrée.
    */
-  exportRemappedMidi(midiData: MidiData, markers: MidiGridMarker[]): Blob {
+  exportRemappedMidi(
+    midiData: MidiData,
+    markers: MidiGridMarker[],
+    denominator = 4,
+  ): Blob {
     const PPQ = 480;
+    const validDenominator = VALID_DENOMINATORS.has(denominator)
+      ? denominator
+      : 4;
+    const denominatorPower = Math.log2(validDenominator);
     // Cloner les marqueurs pour éviter toute mutation des objets passés en entrée
     const sortedMarkers: MidiGridMarker[] = markers
       .map((m) => ({ time: m.time, type: m.type }))
@@ -389,7 +398,7 @@ export const MidiBinaryEngine = {
         beatsInBar = Math.max(1, Math.min(16, beatsInBar));
         tempoTrackEvents.push({
           tick,
-          bytes: [0xff, 0x58, 0x04, beatsInBar, 0x02, 0x18, 0x08],
+          bytes: [0xff, 0x58, 0x04, beatsInBar, denominatorPower, 0x18, 0x08],
         });
       }
 
