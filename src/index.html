@@ -420,15 +420,30 @@
         aria-label="Aperçu de notation musicale"
       >
         <div class="notation-preview-heading">
-          <span>Aperçu piano (sol / fa)</span>
-          <span class="notation-preview-hint">2 mesures sous le curseur</span>
+          <div>
+            <span>Aperçu piano (sol / fa)</span>
+            <span id="notationPreviewKey" class="notation-preview-hint"></span>
+          </div>
+          <span class="notation-preview-hint">2 mesures au curseur</span>
+          <label class="notation-preview-control">
+            <span>Temps</span>
+            <select
+              id="selectNotationDenominator"
+              aria-label="Dénominateur de la mesure"
+            >
+              <option value="2">/2</option>
+              <option value="4" selected>/4</option>
+              <option value="8">/8</option>
+              <option value="16">/16</option>
+              <option value="32">/32</option>
+            </select>
+          </label>
         </div>
-        <canvas
-          id="notationPreviewCanvas"
-          width="520"
-          height="300"
-          aria-label="Notes sur portée de piano et tonalité détectée"
-        ></canvas>
+        <div
+          id="notationPreviewScore"
+          class="notation-preview-score"
+          aria-label="Partition VexFlow des deux mesures autour du curseur"
+        ></div>
       </aside>
 
       <!-- Zone de Drop (Overlay au survol d'un fichier) -->

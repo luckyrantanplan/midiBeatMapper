@@ -115,7 +115,7 @@ flowchart TB
 
         subgraph CanvasLayer["Rendu Graphique HTML5"]
             Canvas["&lt;canvas id='pianoRollCanvas'&gt;\n• Calque 1 : Grille notes (C1–C8) & altérations\n• Calque 2 : Rectangles de notes MIDI\n• Calque 3 : Lignes Mesures (pleines) & Temps\n• Calque 4 : Tête de lecture (playhead)"]
-            NotationCanvas["&lt;canvas id='notationPreviewCanvas'&gt;\n• Deux portées (sol/fa) des mesures au pointeur\n• Répartition à MIDI 60, armure partagée"]
+            NotationCanvas["VexFlow SVG notationPreviewScore\n• Deux mesures au pointeur sur portée de piano (sol/fa)\n• Numérateur déduit des marqueurs, dénominateur sélectionnable\n• Rythmes, silences, accords, triolets et liaisons\n• Quantification d'affichage seule, armure partagée"]
         end
 
         subgraph NativeAPIs["APIs Natives du Navigateur"]

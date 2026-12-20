@@ -17,6 +17,10 @@ import {
   timeToBeatPosition,
 } from "../src/ts/music-theory.ts";
 import {
+  buildNotationPreviewData,
+  decomposeNotationSlots,
+} from "../src/ts/notation-preview.ts";
+import {
   getPlaybackTimeStep,
   getScaledNoteDuration,
 } from "../src/ts/web-audio-midi-player.ts";
@@ -443,6 +447,116 @@ void test("key signature inference recognizes a D major pitch distribution", () 
     mode: "major",
     fifths: 2,
   });
+});
+
+void test("notation preview infers marker-count meter and ties notes across bars", () => {
+  const markers: BeatMarker[] = [
+    { id: "bar-0", time: 0, type: "bar" },
+    { id: "beat-1", time: 1, type: "beat" },
+    { id: "beat-2", time: 2, type: "beat" },
+    { id: "bar-3", time: 3, type: "bar" },
+    { id: "beat-4", time: 4, type: "beat" },
+    { id: "beat-5", time: 5, type: "beat" },
+    { id: "bar-6", time: 6, type: "bar" },
+    { id: "beat-7", time: 7, type: "beat" },
+    { id: "beat-8", time: 8, type: "beat" },
+    { id: "bar-9", time: 9, type: "bar" },
+  ];
+  const notes = [
+    {
+      pitch: 60,
+      velocity: 90,
+      channel: 0,
+      track: 0,
+      startTime: 2.8,
+      endTime: 3.3,
+      duration: 0.5,
+    },
+  ];
+  const preview = buildNotationPreviewData(notes, markers, 2, 4, 4);
+
+  assert.ok(preview);
+  assert.deepEqual(
+    preview.measures.map((measure) => measure.numerator),
+    [3, 3],
+  );
+  assert.equal(preview.denominator, 4);
+  assert.equal(preview.measures[0].fragments[0].tieToNext, true);
+  assert.equal(preview.measures[1].fragments[0].tieFromPrevious, true);
+  assert.equal(preview.measures[0].fragments[0].endPosition, 0.75);
+  assert.equal(preview.measures[1].fragments[0].startPosition, 0.75);
+});
+
+void test("notation rhythm scales with denominator and supports triplets", () => {
+  const markers: BeatMarker[] = [
+    { id: "bar-0", time: 0, type: "bar" },
+    { id: "beat-1", time: 1, type: "beat" },
+    { id: "beat-2", time: 2, type: "beat" },
+    { id: "bar-3", time: 3, type: "bar" },
+  ];
+  const note = {
+    pitch: 64,
+    velocity: 80,
+    channel: 0,
+    track: 0,
+    startTime: 0.26,
+    endTime: 0.8,
+    duration: 0.54,
+  };
+  const quarterGrid = buildNotationPreviewData([note], markers, 1, 4, 4);
+  const eighthGrid = buildNotationPreviewData([note], markers, 1, 8, 4);
+  const tripletGrid = buildNotationPreviewData([note], markers, 1, 4, 3);
+
+  assert.ok(quarterGrid && eighthGrid && tripletGrid);
+  assert.equal(quarterGrid.measures[0].fragments[0].startPosition, 0.0625);
+  assert.equal(eighthGrid.measures[0].fragments[0].startPosition, 0.03125);
+  assert.deepEqual(decomposeNotationSlots(1, 4, 4), [
+    { duration: "16", slots: 1 },
+  ]);
+  assert.deepEqual(decomposeNotationSlots(1, 8, 4), [
+    { duration: "32", slots: 1 },
+  ]);
+  assert.ok(
+    Math.abs(
+      tripletGrid.measures[0].fragments[0].startPosition - 1 / 12,
+    ) < 1e-6,
+  );
+});
+
+void test("notation preview formats minor keys for VexFlow key signatures", () => {
+  const markers: BeatMarker[] = [
+    { id: "bar-0", time: 0, type: "bar" },
+    { id: "beat-1", time: 1, type: "beat" },
+    { id: "beat-2", time: 2, type: "beat" },
+    { id: "bar-3", time: 3, type: "bar" },
+    { id: "beat-4", time: 4, type: "beat" },
+    { id: "beat-5", time: 5, type: "beat" },
+    { id: "bar-6", time: 6, type: "bar" },
+  ];
+  const pitches = [62, 65, 69, 72, 74, 77, 81, 84, 62, 69, 74, 77, 81];
+  const notes = pitches.map((pitch, index) => ({
+    pitch,
+    velocity: 80,
+    channel: 0,
+    track: 0,
+    startTime: index * 0.1,
+    endTime: index * 0.1 + 0.05,
+    duration: 0.05,
+  }));
+  const preview = buildNotationPreviewData(notes, markers, 1, 4, 4);
+
+  assert.ok(preview);
+  assert.equal(preview.keyLabel, "D minor");
+  assert.equal(preview.keySignature, "Dm");
+});
+
+void test("notation durations decompose measure gaps into readable values", () => {
+  assert.deepEqual(decomposeNotationSlots(8, 4, 4), [
+    { duration: "h", slots: 8 },
+  ]);
+  assert.deepEqual(decomposeNotationSlots(6, 4, 4), [
+    { duration: "qd", slots: 6 },
+  ]);
 });
 
 void test("half- and quarter-speed playback scale time and note lengths together", () => {

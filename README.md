@@ -43,7 +43,7 @@ When musicians record free-form performances (_rubato_, expressive timing, or re
 
 - **Undo (`Ctrl+Z` / `Cmd+Z`):** Revert the latest note-quantize or beat/bar marker edit. Marker drags are grouped as one edit, and up to 100 undo steps are retained. Loading another MIDI or the demo starts a fresh history.
 - **Quantize:** Align note attacks to the current beat/bar map at quarter, eighth, sixteenth, or thirty-second-note resolution, including eighth-, sixteenth-, and thirty-second-note triplets. Note durations and other MIDI attributes are preserved. Quantizing requires at least two distinct beat markers.
-- **Piano Grand-Staff Preview:** Hover over the piano roll to see the measure under the pointer and the following measure on a grand staff (treble clef above bass clef). MIDI pitches from 60 (middle C) upward appear on treble; lower pitches appear on bass. The inferred key signature is shared by both staves.
+- **Rhythm-aware Piano Preview:** Hover over the piano roll to see the measure under the pointer and the following measure on a VexFlow-rendered piano grand staff. The numerator is inferred from beat markers; choose the denominator (2, 4, 8, 16, or 32) in the preview. The selected Quantize resolution subdivides each marker-defined beat, and the denominator determines the written note values; rests, chords, triplets, and ties across measures are display-only and never change the MIDI. The key signature is inferred from notes in the preview window and shared by treble and bass staves.
 - **Slow Playback:** Choose normal, half-speed, or quarter-speed playback. Notes and the metronome slow together; note data and MIDI export remain unchanged.
 
 ---
@@ -61,6 +61,8 @@ When musicians record free-form performances (_rubato_, expressive timing, or re
    - Clicking **Export MIDI** writes a Standard MIDI File (Format 1) containing the generated _Conductor_ track (`SetTempo` + `TimeSignature`) and converts all note timestamps into exact MIDI ticks relative to the new tempo map, triggering an instant browser download.
 4. **Quantization and Undo:**
    - Quantization maps note onsets through the current beat-marker tempo map, snaps them to the selected straight or triplet subdivision, then maps them back to seconds. `Ctrl+Z` / `Cmd+Z` restores note timing or marker state.
+5. **Notation Preview:**
+   - VexFlow engraves the two measures nearest the pointer as a piano grand staff. Beat-marker intervals determine the numerator, the preview selector supplies the denominator, and the Quantize grid controls display-only rhythm without changing MIDI data.
 
 ---
 

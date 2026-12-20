@@ -3,11 +3,12 @@ import { EditHistory } from "./edit-history.ts";
 import { MidiBinaryEngine } from "./midi-binary-engine.ts";
 import {
   getNotationWindow,
-  inferKeySignature,
   quantizeNoteOnsets,
-  staffForPianoPitch,
-  spellPitch,
 } from "./music-theory.ts";
+import {
+  buildNotationPreviewData,
+  renderNotationPreview as drawNotationPreview,
+} from "./notation-preview.ts";
 import {
   getPlaybackTimeStep,
   getScaledNoteDuration,
@@ -58,7 +59,9 @@ interface ElementIdMap {
   selectQuantizeGrid: HTMLSelectElement;
   btnQuantize: HTMLElement;
   notationPreviewPanel: HTMLElement;
-  notationPreviewCanvas: HTMLCanvasElement;
+  notationPreviewScore: HTMLDivElement;
+  notationPreviewKey: HTMLElement;
+  selectNotationDenominator: HTMLSelectElement;
 }
 
 interface EditSnapshot {
@@ -215,6 +218,7 @@ export class BeatMapperApp {
   mousePos: { x: number; y: number };
   history: EditHistory<EditSnapshot>;
   markerDragBefore: EditSnapshot | null;
+  notationRenderSignature: string | null;
 
   constructor() {
     this.canvas = getById("pianoRollCanvas");
@@ -224,6 +228,7 @@ export class BeatMapperApp {
     this.player = new WebAudioMidiPlayer();
     this.history = new EditHistory<EditSnapshot>(100);
     this.markerDragBefore = null;
+    this.notationRenderSignature = null;
 
     // Données MIDI chargées
     this.midiData = null;
@@ -297,6 +302,7 @@ export class BeatMapperApp {
     this.stopPlayback();
     this.midiData = createDemoRubatoMidi();
     this.fileName = "valse_rubato_demo.mid";
+    this.setNotationDenominator();
     getById("fileNameDisplay").textContent = this.fileName;
     this.generateMarkersFromOriginalMidi();
     this.centerViewOnNotes();
@@ -307,6 +313,15 @@ export class BeatMapperApp {
       "Morceau de démonstration chargé. Déplacez ou ajoutez des repères sur les notes !",
       "info",
     );
+  }
+
+  setNotationDenominator(): void {
+    const importedDenominator = this.midiData?.originalTimeSigs[0]?.denominator;
+    const denominator = [2, 4, 8, 16, 32].includes(importedDenominator ?? 0)
+      ? importedDenominator
+      : 4;
+    getById("selectNotationDenominator").value = String(denominator);
+    this.notationRenderSignature = null;
   }
 
   /**
@@ -320,6 +335,7 @@ export class BeatMapperApp {
       const parsed = MidiBinaryEngine.parse(buffer);
       this.midiData = parsed;
       this.fileName = file.name;
+      this.setNotationDenominator();
       getById("fileNameDisplay").textContent = file.name;
 
       this.generateMarkersFromOriginalMidi();
@@ -785,6 +801,7 @@ export class BeatMapperApp {
       this.midiData.duration,
       ...quantizedNotes.map((note) => note.endTime + 1),
     );
+    this.notationRenderSignature = null;
     this.player.resetSchedule();
     this.showToast("Attaques des notes quantifiées.", "success");
   }
@@ -816,6 +833,7 @@ export class BeatMapperApp {
    * Met à jour les compteurs de mesures, temps et tempo moyen
    */
   updateStats(): void {
+    this.notationRenderSignature = null;
     const barsCount = this.markers.filter((m) => m.type === "bar").length;
     const beatsCount = this.markers.length;
     getById("statBars").textContent = barsCount.toString();
@@ -1021,6 +1039,9 @@ export class BeatMapperApp {
       this.player.playbackRate = Number(
         (event.currentTarget as HTMLSelectElement).value,
       );
+    });
+    getById("selectNotationDenominator").addEventListener("change", () => {
+      this.notationRenderSignature = null;
     });
     getById("btnQuantize").addEventListener("click", () => {
       this.quantizeNotes();
@@ -1786,229 +1807,51 @@ export class BeatMapperApp {
   }
 
   renderNotationPreview(): void {
-    const canvas = getById("notationPreviewCanvas");
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("The browser does not support notation canvas rendering.");
+    const container = getById("notationPreviewScore");
+    const cursorTime = this.xToTime(this.mousePos.x);
+    const window = getNotationWindow(this.markers, cursorTime);
+    const denominator = Number(
+      getById("selectNotationDenominator").value,
+    );
+    const subdivisionsPerBeat = Number(getById("selectQuantizeGrid").value);
+    const signature = [
+      window?.startTime ?? "no-window",
+      window?.endTime ?? "",
+      denominator,
+      subdivisionsPerBeat,
+    ].join(":");
+    if (signature === this.notationRenderSignature) return;
+    this.notationRenderSignature = signature;
+    container.replaceChildren();
+    getById("notationPreviewKey").textContent = "";
 
-    const width = canvas.width;
-    const height = canvas.height;
-    ctx.clearRect(0, 0, width, height);
-    ctx.fillStyle = "#f8fafc";
-    ctx.fillRect(0, 0, width, height);
-
-    const drawMessage = (message: string): void => {
-      ctx.fillStyle = "#64748b";
-      ctx.font = '13px "Inter", sans-serif';
-      ctx.fillText(message, 18, 30);
-    };
     if (!this.midiData) {
-      drawMessage("Chargez un fichier MIDI pour afficher les notes.");
+      container.textContent = "Chargez un fichier MIDI pour afficher les notes.";
       return;
     }
 
-    const window = getNotationWindow(
+    const data = buildNotationPreviewData(
+      this.midiData.notes,
       this.markers,
-      this.xToTime(this.mousePos.x),
+      cursorTime,
+      denominator,
+      subdivisionsPerBeat,
     );
-    if (!window) {
-      drawMessage("Ajoutez des débuts de mesure pour afficher la partition.");
+    if (!data) {
+      container.textContent = "Ajoutez des débuts de mesure pour afficher la partition.";
       return;
     }
-    const notes = this.midiData.notes.filter(
-      (note) => note.startTime >= window.startTime && note.startTime < window.endTime,
-    );
-    if (notes.length === 0) {
-      drawMessage("Aucune note dans ces deux mesures.");
-      return;
-    }
-    const key = inferKeySignature(notes.map((note) => note.pitch));
-    if (!key) {
-      drawMessage("Impossible de déduire la tonalité.");
+    if (!data.measures.some((measure) => measure.fragments.length > 0)) {
+      container.textContent = "Aucune note dans ces deux mesures.";
       return;
     }
 
-    const measureNumber = Math.max(
-      1,
-      this.markers.filter(
-        (marker) => marker.type === "bar" && marker.time <= window.startTime,
-      ).length,
-    );
-    ctx.fillStyle = "#1e293b";
-    ctx.font = 'bold 12px "Inter", sans-serif';
-    ctx.fillText(
-      `${key.tonic} ${key.mode}  ·  mesures ${measureNumber.toString()}–${(measureNumber + 1).toString()}`,
-      14,
-      18,
-    );
-
-    const staffLeft = 14;
-    const staffRight = width - 12;
-    const staffStep = 4;
-    const noteStartX = 134;
-    const noteEndX = width - 18;
-    const trebleStaff = {
-      clef: "treble",
-      symbol: "𝄞",
-      referenceLetter: "E",
-      referenceOctave: 4,
-      bottom: 120,
-      signaturePositions: {
-        sharp: { F: 8, C: 5, G: 9, D: 6, A: 3, E: 7, B: 4 },
-        flat: { B: 4, E: 7, A: 3, D: 6, G: 2, C: 5, F: 1 },
-      },
-    } as const;
-    const bassStaff = {
-      clef: "bass",
-      symbol: "𝄢",
-      referenceLetter: "G",
-      referenceOctave: 2,
-      bottom: 220,
-      signaturePositions: {
-        sharp: { F: 6, C: 3, G: 7, D: 4, A: 1, E: 5, B: 2 },
-        flat: { B: 2, E: 5, A: 1, D: 4, G: 0, C: 3, F: -1 },
-      },
-    } as const;
-    const staffConfigurations = [trebleStaff, bassStaff];
-    const lineY = (staff: (typeof staffConfigurations)[number], position: number): number =>
-      staff.bottom - position * staffStep;
-    const trebleLineY = (position: number): number =>
-      lineY(trebleStaff, position);
-    const bassLineY = (position: number): number => lineY(bassStaff, position);
-
-    const sharpOrder = ["F", "C", "G", "D", "A", "E", "B"];
-    const flatOrder = ["B", "E", "A", "D", "G", "C", "F"];
-    const keyOrder = key.fifths > 0 ? sharpOrder : flatOrder;
-    const keyLetters = new Set(keyOrder.slice(0, Math.abs(key.fifths)));
-    const signatureType = key.fifths > 0 ? "sharp" : "flat";
-    const keySymbol = key.fifths > 0 ? "♯" : "♭";
-    for (const staff of staffConfigurations) {
-      ctx.strokeStyle = "#475569";
-      ctx.lineWidth = 1;
-      for (let line = 0; line < 5; line++) {
-        const y = lineY(staff, line * 2);
-        ctx.beginPath();
-        ctx.moveTo(staffLeft, y);
-        ctx.lineTo(staffRight, y);
-        ctx.stroke();
-      }
-      ctx.font = '40px "Times New Roman", serif';
-      ctx.fillStyle = "#334155";
-      ctx.fillText(staff.symbol, 16, staff.bottom + 5);
-
-      const signaturePositions = staff.signaturePositions[signatureType];
-      ctx.font = '16px "Times New Roman", serif';
-      ctx.fillStyle = "#334155";
-      keyOrder.slice(0, Math.abs(key.fifths)).forEach((letter, index) => {
-        ctx.fillText(
-          keySymbol,
-          49 + index * 10,
-          lineY(staff, signaturePositions[letter as keyof typeof signaturePositions]) + 4,
-        );
-      });
-    }
-
-    const barTimes = this.markers
-      .filter(
-        (marker) =>
-          marker.type === "bar" &&
-          marker.time > window.startTime &&
-          marker.time < window.endTime,
-      )
-      .map((marker) => marker.time);
-    ctx.strokeStyle = "#94a3b8";
-    ctx.lineWidth = 1;
-    for (const x of [noteStartX, noteEndX]) {
-      ctx.beginPath();
-      ctx.moveTo(x, trebleLineY(8) - 8);
-      ctx.lineTo(x, bassLineY(0) + 8);
-      ctx.stroke();
-    }
-    for (const barTime of barTimes) {
-      const x =
-        noteStartX +
-        ((barTime - window.startTime) / (window.endTime - window.startTime)) *
-          (noteEndX - noteStartX);
-      ctx.beginPath();
-      ctx.moveTo(x, trebleLineY(8) - 8);
-      ctx.lineTo(x, bassLineY(0) + 8);
-      ctx.stroke();
-    }
-
-    const letterOrder: Record<string, number> = {
-      C: 0,
-      D: 1,
-      E: 2,
-      F: 3,
-      G: 4,
-      A: 5,
-      B: 6,
-    };
-    for (const note of notes) {
-      const spelling = spellPitch(note.pitch, key.fifths);
-      const staff =
-        staffForPianoPitch(note.pitch) === "treble" ? trebleStaff : bassStaff;
-      const staffPosition =
-        spelling.octave * 7 +
-        letterOrder[spelling.letter] -
-        (staff.referenceOctave * 7 + letterOrder[staff.referenceLetter]);
-      const x =
-        noteStartX +
-        ((note.startTime - window.startTime) /
-          (window.endTime - window.startTime)) *
-          (noteEndX - noteStartX);
-      const y = lineY(staff, staffPosition);
-
-      const ledgerPositions: number[] = [];
-      if (staffPosition < 0) {
-        for (let position = -2; position >= staffPosition; position -= 2) {
-          ledgerPositions.push(position);
-        }
-      } else if (staffPosition > 8) {
-        for (let position = 10; position <= staffPosition; position += 2) {
-          ledgerPositions.push(position);
-        }
-      }
-      for (const ledgerPosition of ledgerPositions) {
-        ctx.strokeStyle = "#64748b";
-        ctx.beginPath();
-        ctx.moveTo(x - 8, lineY(staff, ledgerPosition));
-        ctx.lineTo(x + 8, lineY(staff, ledgerPosition));
-        ctx.stroke();
-      }
-
-      const keyAccidental = keyLetters.has(spelling.letter)
-        ? key.fifths > 0
-          ? "#"
-          : "b"
-        : "";
-      if (spelling.accidental !== keyAccidental) {
-        const glyph =
-          spelling.accidental === ""
-            ? "♮"
-            : spelling.accidental === "#"
-              ? "♯"
-              : "♭";
-        ctx.fillStyle = "#334155";
-        ctx.font = '16px "Times New Roman", serif';
-        ctx.fillText(glyph, x - 13, y + 5);
-      }
-
-      const stemUp = staffPosition < 4;
-      const stemX = stemUp ? x + 4.5 : x - 4.5;
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(-0.25);
-      ctx.fillStyle = "#0f172a";
-      ctx.beginPath();
-      ctx.ellipse(0, 0, 5.2, 3.8, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-      ctx.strokeStyle = "#0f172a";
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.moveTo(stemX, y);
-      ctx.lineTo(stemX, y + (stemUp ? -24 : 24));
-      ctx.stroke();
+    getById("notationPreviewKey").textContent = data.keyLabel;
+    try {
+      drawNotationPreview(container, data);
+    } catch (error) {
+      console.error("Could not render the VexFlow notation preview.", error);
+      container.textContent = "La partition n'a pas pu être affichée.";
     }
   }
 
