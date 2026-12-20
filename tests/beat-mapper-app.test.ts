@@ -346,6 +346,30 @@ void test("marker additions and deletions can both be undone", () => {
   );
 });
 
+void test("changing a marker type preserves its position and is undoable", () => {
+  const app = createApp([{ id: "beat", time: 1.2345 }]);
+
+  app.setMarkerType("beat", "bar");
+
+  assert.deepEqual(app.markers, [{ id: "beat", time: 1.2345, type: "bar" }]);
+  assert.equal(app.selectedMarkerId, "beat");
+  assert.equal(app.history.size, 1);
+
+  app.undoEdit();
+
+  assert.deepEqual(app.markers, [{ id: "beat", time: 1.2345, type: "beat" }]);
+
+  app.setMarkerType("beat", "bar");
+  app.setMarkerType("beat", "beat");
+
+  assert.deepEqual(app.markers, [{ id: "beat", time: 1.2345, type: "beat" }]);
+  assert.equal(app.history.size, 2);
+
+  app.undoEdit();
+
+  assert.deepEqual(app.markers, [{ id: "beat", time: 1.2345, type: "bar" }]);
+});
+
 void test("undo history discards the oldest snapshot at its configured limit", () => {
   const history = new EditHistory<number>(2);
   history.push(1);

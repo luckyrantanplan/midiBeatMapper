@@ -34,7 +34,7 @@ When musicians record free-form performances (_rubato_, expressive timing, or re
 ### 3. Interactive Beat & Bar Mapping Tools
 
 - **Beat Marker Tool (`[2]`):** Click anywhere on the Piano Roll to place individual beat markers, or tap beats live during playback using the **`T`** key.
-- **Bar Start Tool (`[3]`):** Define or redefine measure downbeats by clicking on the grid or tapping live during playback using the **`M`** key.
+- **Bar Start Tool (`[3]`):** Define or redefine measure downbeats by clicking on the grid or tapping live during playback using the **`M`** key. Click an existing beat marker to promote it to a bar start without moving it; use the Beat Marker tool (`[2]`) on a bar start to downgrade it in place.
 - **Note Snapping (Magnetic Snap):** Toggle automatic snapping to align new markers precisely with note attacks.
 - **Selection & Group Editing (`[1]`):** Drag across an empty area of the piano roll to select beats and bar markers by time. Drag the left edge to translate only the selected group, the right edge to stretch the group and translate markers after it, or the interior to stretch/squeeze around the moving mouse position while keeping both group edges fixed.
 - **Marker Deletion:** Remove markers via right-click or the **`Delete`** (`Suppr`) key.

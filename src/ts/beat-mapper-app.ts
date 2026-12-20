@@ -679,6 +679,18 @@ export class BeatMapperApp {
     this.updateStats();
   }
 
+  setMarkerType(markerId: BeatMarker["id"], type: MarkerType): void {
+    const marker = this.markers.find((item) => item.id === markerId);
+    if (marker?.type === type) return;
+    if (!marker) return;
+
+    this.recordUndoSnapshot();
+    marker.type = type;
+    this.selectedMarkerId = marker.id;
+    this.selectedMarkerIds = new Set([marker.id]);
+    this.updateStats();
+  }
+
   deleteMarker(id: BeatMarker["id"]): void {
     if (!this.markers.some((marker) => marker.id === id)) return;
     this.recordUndoSnapshot();
@@ -1222,6 +1234,14 @@ export class BeatMapperApp {
       if (e.button === 0 && x >= this.pianoWidth) {
         // Vérifier si on clique sur un marqueur existant pour le déplacer
         const hit = this.findMarkerAtX(x);
+        if (
+          hit &&
+          ((this.activeTool === "bar" && hit.type === "beat") ||
+            (this.activeTool === "beat" && hit.type === "bar"))
+        ) {
+          this.setMarkerType(hit.id, this.activeTool);
+          return;
+        }
         if (this.activeTool === "select") {
           const mode = this.getSelectionModeAtX(x);
           if (mode && hit) {
